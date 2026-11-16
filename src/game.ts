@@ -685,8 +685,19 @@ export class Room {
         alive: p.alive,
         connected: p.connected,
         isHost: p.id === this.hostId,
-        role: p.id === me.id || ended || (iAmMafiaSide && this.isMafiaSide(p)) || (this.phase !== 'lobby' && me.role !== 'citizen' && me.role === p.role) ? (p.role ?? undefined) : undefined,
-      })),
+
+        // 사망한 관전자에게는 모든 플레이어 직업 공개
+        role:
+            !me.alive ||
+            p.id === me.id ||
+            ended ||
+            (iAmMafiaSide && this.isMafiaSide(p)) ||
+            (this.phase !== 'lobby' &&
+            me.role !== 'citizen' &&
+            me.role === p.role)
+                ? (p.role ?? undefined)
+                : undefined,
+    })),
       introConfirmed: this.introReady.has(me.id),
       night: step ? {
         step, index: this.stepIndex, count: this.nightSteps.length, status,
