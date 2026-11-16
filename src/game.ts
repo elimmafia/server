@@ -482,7 +482,7 @@ export class Room {
     this.addLog(`☀️ ${this.day}번째 낮이 밝았습니다.`);
     if (victim && victim.alive) {
       if (healed.has(victim.id)) {
-        this.addLog(`💉 [${victim.name}]님이 의사의 치료를 받고 살아났습니다!`, 'save');
+        this.addLog(`💉 의사가 피해자 치료에 성공했습니다!`, 'save');
       } else {
         victim.alive = false;
         this.addLog(`🔪 [${victim.name}]님이 마피아에게 살해당했습니다.`, 'death');
