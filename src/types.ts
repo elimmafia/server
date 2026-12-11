@@ -92,7 +92,7 @@ export interface GameView {
   players: PublicPlayer[];
   introConfirmed: boolean;
   night: NightView | null;
-  popup: { id: number; text: string } | null; // 조사/접선 결과 팝업
+  popup: { id: number; text: string } | null; // 지난 밤 능력 결과 팝업 (아침에만, 여러 줄이면 \n 으로 구분)
   // 깡패
   threatened: boolean; // 오늘 깡패에게 지목당함 (투표 무효 + 능력 불가)
   // 투표

@@ -79,6 +79,10 @@ export class Room {
   private gangsterTargets = new Map<string, string>();
   private spyChecks = new Map<string, string>();
   private spyContacted = new Set<string>(); // 마피아와 접선한 스파이
+  /** 밤 동안 쌓아두었다가 아침에 한 번에 알려주는 능력 결과/행동 기록 */
+  private morningLogs: { text: string; kind: LogEntry['kind']; to: string[] }[] = [];
+  /** 오늘 밤 접선에 성공한 스파이 (아침부터 마피아팀으로 합류) */
+  private newContacts = new Set<string>();
   /** 깡패에게 지목당한 사람: 다음 날 투표 무효 + 그날 밤까지 능력 사용 불가 */
   private threatened = new Set<string>();
   // 낮
@@ -326,6 +330,8 @@ export class Room {
   }
 
   private startNight() {
+    this.morningLogs = [];
+    this.newContacts.clear();
     this.mafiaTarget = null;
     this.doctorTargets.clear();
     this.policeChecks.clear();
@@ -463,6 +469,11 @@ export class Room {
     this.emit();
   }
 
+  /** 밤 능력 결과는 바로 보여주지 않고 아침에 한 번에 알려줌 */
+  private addMorningLog(text: string, kind: LogEntry['kind'], to: string[]) {
+    this.morningLogs.push({ text, kind, to });
+  }
+
   private applyNightStep(active: Player[]) {
     const step = this.nightStep;
     if (step === 'doctor') this.lastHeals.clear();
@@ -472,34 +483,34 @@ export class Room {
     switch (step) {
       case 'mafia':
         this.mafiaTarget = target.id;
-        this.addLog(`🔪 [${target.name}]님을 처치 대상으로 정했습니다.`, 'private', ids);
+        this.addMorningLog(`🔪 [${target.name}]님을 처치 대상으로 정했습니다.`, 'private', ids);
         break;
       case 'doctor':
         for (const me of active) {
           this.doctorTargets.set(me.id, target.id);
           this.lastHeals.set(me.id, target.id);
         }
-        this.addLog(`💉 [${target.name}]님을 치료했습니다.`, 'private', ids);
+        this.addMorningLog(`💉 [${target.name}]님을 치료했습니다.`, 'private', ids);
         break;
       case 'gangster':
         for (const me of active) this.gangsterTargets.set(me.id, target.id);
-        this.addLog(`😠 [${target.name}]님을 협박했습니다.`, 'private', ids);
+        this.addMorningLog(`😠 [${target.name}]님을 협박했습니다.`, 'private', ids);
         break;
       case 'police':
-        this.addLog(`🚓 [${target.name}]님은 ${target.role === 'mafia' ? '마피아입니다.' : '마피아가 아닙니다.'}`, 'result', ids);
+        this.addMorningLog(`🚓 [${target.name}]님은 ${target.role === 'mafia' ? '마피아입니다.' : '마피아가 아닙니다.'}`, 'result', ids);
         break;
       case 'spy':
         if (target.role === 'mafia') {
-          for (const me of active) this.spyContacted.add(me.id);
+          for (const me of active) this.newContacts.add(me.id);
           const mafia = this.players.filter(p => p.role === 'mafia');
-          this.addLog(
-            `🕵 접선 성공! [${target.name}]님은 마피아입니다. 마피아는 ${mafia.map(p => `[${p.name}]`).join(', ')}님입니다. 이제 함께 처치 대상을 고릅니다.`,
+          this.addMorningLog(
+            `🕵 접선 성공! [${target.name}]님은 마피아입니다. 마피아는 ${mafia.map(p => `[${p.name}]`).join(', ')}님입니다. 오늘 밤부터 함께 처치 대상을 고릅니다.`,
             'result', ids,
           );
           // 마피아에게는 누가 스파이인지 알려주지 않는다
-          this.addLog('🕵 스파이가 접선에 성공했습니다.', 'result', mafia.map(p => p.id));
+          this.addMorningLog('🕵 스파이가 접선에 성공했습니다.', 'result', mafia.map(p => p.id));
         } else {
-          this.addLog(`🕵 [${target.name}]님의 직업은 [${ROLE_NAMES[target.role!]}]입니다.`, 'result', ids);
+          this.addMorningLog(`🕵 [${target.name}]님의 직업은 [${ROLE_NAMES[target.role!]}]입니다.`, 'result', ids);
         }
         break;
     }
@@ -527,6 +538,12 @@ export class Room {
     for (const id of this.threatened) {
       this.addLog('😠 깡패에게 지목당했습니다. 오늘 투표는 무효 처리되고, 오늘 밤 능력을 사용할 수 없습니다.', 'private', [id]);
     }
+
+    // 지난 밤 능력 결과를 아침에 한 번에 공개 (접선도 이때부터 적용)
+    for (const id of this.newContacts) this.spyContacted.add(id);
+    this.newContacts.clear();
+    for (const l of this.morningLogs) this.addLog(l.text, l.kind, l.to);
+    this.morningLogs = [];
 
     if (this.checkWin()) return;
     this.setPhase('day', null);
@@ -690,8 +707,12 @@ export class Room {
     const active = this.phase === 'night' ? this.actors() : [];
     const myPick = this.picks.get(me.id) ?? null;
     const stepDone = step ? this.stepDoneFor(me) : false;
-    const popup = [...this.log].reverse().find(l => l.kind === 'result' && l.to?.includes(me.id));
+    // 능력 결과 팝업: 아침(낮 단계)에만, 지난 밤 내 결과를 모아서 한 번에
+    const myResults = this.log.filter(l => l.kind === 'result' && l.day === this.day && l.to?.includes(me.id));
     const dayPhases: Phase[] = ['day', 'vote', 'voteResult', 'defense', 'final', 'execution'];
+    const popup = dayPhases.includes(this.phase) && myResults.length
+      ? { id: myResults[myResults.length - 1].id, text: myResults.map(l => l.text).join('\n') }
+      : null;
     const voters = this.phase === 'final' ? this.finalVoters() : this.voters();
     const votedCount =
       this.phase === 'final'
@@ -742,7 +763,7 @@ export class Room {
           : [],
         blockedTarget: status === 'pick' && step === 'doctor' ? this.lastHeals.get(me.id) ?? null : null,
       } : null,
-      popup: popup ? {id: popup.id, text: popup.text} : null,
+      popup,
       threatened: this.threatened.has(me.id) && me.alive && dayPhases.includes(this.phase),
       canVote: me.alive && voters.includes(me),
       myVote: this.votes.has(me.id) ? this.votes.get(me.id)! : undefined,
