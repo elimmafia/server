@@ -348,10 +348,27 @@ export class Room {
     }
     /** 실제로 능력을 쓰는 사람 (살아있고, 협박/접선 상태가 아닌 이번 차례 직업) */
     actors() { return this.players.filter(p => this.nightStatus(p) === 'pick'); }
-    /** 능력 사용자 전원이 같은 대상을 골랐는지 (혼자면 고르는 즉시 true) */
+    /**
+     * 대상을 결정하는 사람. 마피아 차례에는 살아있는 마피아끼리만 합의한다
+     * (접선한 스파이의 선택은 마피아에게 참고로만 보임 → 스파이 정체가 드러나지 않음).
+     * 마피아가 모두 죽고 스파이만 남았으면 스파이가 정한다.
+     */
+    deciders(actors = this.actors()) {
+        if (this.nightStep === 'mafia') {
+            const mafia = actors.filter(p => p.role === 'mafia');
+            if (mafia.length)
+                return mafia;
+        }
+        return actors;
+    }
+    /** 결정권자 전원이 같은 대상을 골랐으면 그 대상 (혼자면 고르는 즉시) */
+    agreedTarget(actors = this.actors()) {
+        const d = this.deciders(actors);
+        const id = d.length ? this.picks.get(d[0].id) : undefined;
+        return id && d.every(p => this.picks.get(p.id) === id) ? this.byId(id) ?? null : null;
+    }
     actorsAgreed(actors = this.actors()) {
-        const target = actors.length ? this.picks.get(actors[0].id) : undefined;
-        return !!target && actors.every(p => this.picks.get(p.id) === target);
+        return !!this.agreedTarget(actors);
     }
     stepDoneFor(p) {
         const status = this.nightStatus(p);
@@ -376,7 +393,8 @@ export class Room {
         if (!target?.alive)
             throw new GameError('살아있는 사람을 선택하세요.');
         const step = this.nightStep;
-        if (step === 'mafia' && this.isMafiaSide(target))
+        // 마피아는 스파이의 정체를 모르므로 스파이를 고르는 것도 막지 않는다 (막으면 정체가 드러남)
+        if (step === 'mafia' && (target.role === 'mafia' || target.id === me.id))
             throw new GameError('같은 마피아 팀은 선택할 수 없습니다.');
         if (step !== 'mafia' && step !== 'doctor' && target.role === step)
             throw new GameError('같은 직업은 선택할 수 없습니다.');
@@ -435,34 +453,43 @@ export class Room {
         const step = this.nightStep;
         if (step === 'doctor')
             this.lastHeals.clear();
-        for (const me of active) {
-            const target = this.byId(this.picks.get(me.id));
-            if (!target)
-                continue;
-            switch (step) {
-                case 'mafia':
-                    this.mafiaTarget = target.id;
-                    break;
-                case 'doctor':
+        const target = this.agreedTarget(active);
+        if (!target)
+            return;
+        const ids = active.map(p => p.id);
+        switch (step) {
+            case 'mafia':
+                this.mafiaTarget = target.id;
+                this.addLog(`🔪 [${target.name}]님을 처치 대상으로 정했습니다.`, 'private', ids);
+                break;
+            case 'doctor':
+                for (const me of active) {
                     this.doctorTargets.set(me.id, target.id);
                     this.lastHeals.set(me.id, target.id);
-                    break;
-                case 'gangster':
+                }
+                this.addLog(`💉 [${target.name}]님을 치료했습니다.`, 'private', ids);
+                break;
+            case 'gangster':
+                for (const me of active)
                     this.gangsterTargets.set(me.id, target.id);
-                    break;
-                case 'police':
-                    this.addLog(`[${target.name}]님은 ${target.role === 'mafia' ? '마피아입니다.' : '마피아가 아닙니다.'}`, 'result', [me.id]);
-                    break;
-                case 'spy':
-                    if (target.role === 'mafia') {
+                this.addLog(`😠 [${target.name}]님을 협박했습니다.`, 'private', ids);
+                break;
+            case 'police':
+                this.addLog(`🚓 [${target.name}]님은 ${target.role === 'mafia' ? '마피아입니다.' : '마피아가 아닙니다.'}`, 'result', ids);
+                break;
+            case 'spy':
+                if (target.role === 'mafia') {
+                    for (const me of active)
                         this.spyContacted.add(me.id);
-                        this.addLog(`접선 성공! [${target.name}]님은 마피아입니다. 이제 함께 처치 대상을 고릅니다.`, 'result', [me.id]);
-                        this.addLog(`스파이 [${me.name}]님이 접선했습니다.`, 'result', this.players.filter(p => p.role === 'mafia').map(p => p.id));
-                    }
-                    else
-                        this.addLog(`[${target.name}]님은 마피아가 아닙니다.`, 'result', [me.id]);
-                    break;
-            }
+                    const mafia = this.players.filter(p => p.role === 'mafia');
+                    this.addLog(`🕵 접선 성공! [${target.name}]님은 마피아입니다. 마피아는 ${mafia.map(p => `[${p.name}]`).join(', ')}님입니다. 이제 함께 처치 대상을 고릅니다.`, 'result', ids);
+                    // 마피아에게는 누가 스파이인지 알려주지 않는다
+                    this.addLog('🕵 스파이가 접선에 성공했습니다.', 'result', mafia.map(p => p.id));
+                }
+                else {
+                    this.addLog(`🕵 [${target.name}]님의 직업은 [${ROLE_NAMES[target.role]}]입니다.`, 'result', ids);
+                }
+                break;
         }
     }
     resolveNight() {
@@ -672,7 +699,8 @@ export class Room {
                 role: !me.alive ||
                     p.id === me.id ||
                     ended ||
-                    (iAmMafiaSide && this.isMafiaSide(p)) ||
+                    // 마피아팀은 마피아를 서로 알지만, 접선한 스파이의 정체는 마피아에게 숨긴다
+                    (iAmMafiaSide && p.role === 'mafia') ||
                     (this.phase !== 'lobby' &&
                         me.role !== 'citizen' &&
                         me.role === p.role)
@@ -685,7 +713,13 @@ export class Room {
                 myPick,
                 canNext: status !== 'pick' && status !== 'dead' && !this.nextPressed.has(me.id),
                 done: stepDone,
-                team: status === 'pick' ? active.filter(p => p.id !== me.id).map(p => ({ id: p.id, name: p.name, pick: this.picks.get(p.id) ?? null })) : [],
+                team: status === 'pick'
+                    ? active.filter(p => p.id !== me.id).map((p, i) => 
+                    // 마피아에게는 스파이를 이름 없이 보여줌 (선택한 대상만 참고로 보임)
+                    me.role === 'mafia' && p.role === 'spy'
+                        ? { id: `hidden-${i}`, name: '스파이', pick: this.picks.get(p.id) ?? null }
+                        : { id: p.id, name: p.name, pick: this.picks.get(p.id) ?? null })
+                    : [],
                 blockedTarget: status === 'pick' && step === 'doctor' ? this.lastHeals.get(me.id) ?? null : null,
             } : null,
             popup: popup ? { id: popup.id, text: popup.text } : null,
