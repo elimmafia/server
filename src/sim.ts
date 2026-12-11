@@ -205,6 +205,26 @@ function setup(roles: Role[]) {
   assert.equal(g.room.players[5].alive,false);assert.equal(g.room.players[4].alive,true);
 }
 {
+  // 게임 종료는 사람 수가 아니라 표 수로: 정치인은 2표
+  const g=setup(['mafia','mafia','mafia','politician','citizen','citizen','citizen','citizen','citizen','citizen']);
+  const kill=(...ids:number[])=>ids.forEach(i=>g.room.players[i].alive=false);
+  kill(6,7,8,9); // 마피아 3 vs 정치인+시민2 = 3명이지만 4표
+  assert.equal(g.r.checkWin(),false,'3:3 이어도 정치인 포함이면 3표:4표라 계속');
+  kill(5); // 마피아 3 vs 정치인+시민1 = 3표
+  assert.equal(g.r.checkWin(),true);assert.equal(g.room.winner,'mafia','3표:3표면 마피아 승리');
+}
+{
+  // 정치인이 깡패에게 지목당한 날에도 종료 판정은 원래 2표로
+  const g=setup(['mafia','mafia','politician','gangster','citizen']);
+  g.room.players[3].alive=false;g.room.players[4].alive=false; // 마피아 2 vs 정치인 = 2표:2표
+  g.r.threatened.add(g.id(2));
+  assert.equal(g.r.checkWin(),true);assert.equal(g.room.winner,'mafia');
+  const h=setup(['mafia','politician','gangster','citizen','citizen']);
+  h.room.players[2].alive=false;h.room.players[3].alive=false;h.room.players[4].alive=false; // 마피아 1 vs 정치인 = 1표:2표
+  h.r.threatened.add(h.id(1));
+  assert.equal(h.r.checkWin(),false,'협박당해도 종료 판정에서는 2표');
+}
+{
   // 스파이가 마피아가 아닌 사람을 조사하면 직업을 알려줌
   const g=setup(['mafia','spy','police','citizen','citizen']);
   g.choose(1,2);g.dummies();while(g.room.phase==='night')g.room.hostSkipNightStep(g.tokens[0]);
@@ -241,6 +261,7 @@ function setup(roles: Role[]) {
   room.setVoteSec(t[0],45);assert.equal(room.viewFor(t[2]).voteSec,50,'10초 단위');
   room.setVoteSec(t[0],40);
   room.updateSettings(t[0],{mafia:1,police:0,doctor:0});room.start(t[0]);
+  room.players.forEach((p,i)=>p.role=i===0?'mafia':'citizen'); // 직업 고정 (무작위면 처형 대상이 마피아일 때 게임이 끝나 버림)
   assert.equal(room.phase,'night');
   room.hostSkipNightStep(t[0]);
   assert.equal(room.phase,'day');

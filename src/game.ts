@@ -143,10 +143,15 @@ export class Room {
     return p;
   }
 
-  /** 깡패에게 지목당한 사람의 표는 무효(0표), 정치인은 2표 */
+  /** 원래 가진 표 수: 정치인 2표, 나머지 1표 (게임 종료 판정에 사용) */
+  private baseVotes(p: Player) {
+    return p.role === 'politician' ? 2 : 1;
+  }
+
+  /** 이번 투표에서 실제로 세는 표: 깡패에게 지목당한 사람은 무효(0표) */
   private voteWeight(p: Player) {
     if (this.threatened.has(p.id)) return 0;
-    return p.role === 'politician' ? 2 : 1;
+    return this.baseVotes(p);
   }
 
   // ───────────────────────── 타이머 ─────────────────────────
@@ -763,17 +768,27 @@ export class Room {
   }
 
   /**
-   * 마피아팀 = 마피아 + 접선한 스파이. 접선 전 스파이는 인원에 포함하지 않는다.
-   * 마피아팀이 전멸하면 시민 승리, 마피아팀 수 ≥ 나머지 수면 마피아 승리.
+   * 마피아팀 = 마피아 + 접선한 스파이. 접선 전 스파이는 나머지 쪽에 포함한다.
+   * 마피아팀이 전멸하면 시민 승리.
+   * 사람 수가 아니라 표 수로 비교한다: 마피아팀 표 ≥ 나머지 표면 마피아 승리 (정치인은 2표).
+   * 예) 마피아 3 vs 정치인 포함 3명 → 3표 vs 4표 → 아직 안 끝남.
+   * 깡패 협박은 그날 투표만 무효로 할 뿐이라, 종료 판정에서는 원래 표 수로 센다.
    */
   private checkWin(): boolean {
     const alive = this.alive();
-    const mafia = alive.filter((p) => this.isMafiaSide(p)).length;
-    const others = alive.length - mafia;
-    if (mafia === 0) this.endGame('citizen');
-    else if (mafia >= others) this.endGame('mafia');
-    else return false;
-    return true;
+    const mafiaSide = alive.filter((p) => this.isMafiaSide(p));
+    if (mafiaSide.length === 0) {
+      this.endGame('citizen');
+      return true;
+    }
+    const sum = (list: Player[]) => list.reduce((n, p) => n + this.baseVotes(p), 0);
+    const mafiaVotes = sum(mafiaSide);
+    const otherVotes = sum(alive.filter((p) => !this.isMafiaSide(p)));
+    if (mafiaVotes >= otherVotes) {
+      this.endGame('mafia');
+      return true;
+    }
+    return false;
   }
 
   private endGame(winner: 'mafia' | 'citizen') {
