@@ -7,6 +7,8 @@ export const MAX_PLAYERS = 10;
 export const MIN_PLAYERS = 4;
 /** 낮 토론 시간(초): 방장이 대기실에서 정함 */
 export const DISCUSSION_SEC = { min: 30, max: 600, step: 30, default: 120 };
+/** 투표 시간(초): 방장이 대기실에서 정함. 끝나면 자동으로 개표 */
+export const VOTE_SEC = { min: 10, max: 180, step: 10, default: 30 };
 /** 낮 동안 한 사람당 한 번, 토론 시간을 이만큼 늘리거나 줄일 수 있음 */
 export const TIME_ADJUST_SEC = 15;
 /** 최후의 반론 시간 */

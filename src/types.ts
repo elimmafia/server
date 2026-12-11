@@ -9,7 +9,6 @@ export type NightStep = (typeof NIGHT_ORDER)[number];
 
 export type Phase =
   | 'lobby'
-  | 'intro' // 첫날 밤: 능력 없이 같은 직업끼리 확인만
   | 'night' // 밤: 직업별 차례 진행
   | 'day' // 낮: 토론
   | 'vote' // 투표: 최후의 반론 대상 지목
@@ -33,6 +32,8 @@ export const MIN_PLAYERS = 4;
 
 /** 낮 토론 시간(초): 방장이 대기실에서 정함 */
 export const DISCUSSION_SEC = { min: 30, max: 600, step: 30, default: 120 };
+/** 투표 시간(초): 방장이 대기실에서 정함. 끝나면 자동으로 개표 */
+export const VOTE_SEC = { min: 10, max: 180, step: 10, default: 30 };
 /** 낮 동안 한 사람당 한 번, 토론 시간을 이만큼 늘리거나 줄일 수 있음 */
 export const TIME_ADJUST_SEC = 15;
 /** 최후의 반론 시간 */
@@ -100,13 +101,13 @@ export interface GameView {
   day: number;
   settings: Settings;
   discussionSec: number; // 낮 토론 시간 (대기실에서 방장이 정함)
-  /** 지금 단계의 남은 시간(ms). 낮 토론, 최후의 반론, 밤 '다음' 자동 처리에 사용. 타이머가 없으면 null */
+  voteSec: number; // 투표 시간 (대기실에서 방장이 정함)
+  /** 지금 단계의 남은 시간(ms). 낮 토론, 투표, 최후의 반론, 밤 '다음' 자동 처리에 사용. 타이머가 없으면 null */
   timeLeftMs: number | null;
   canAdjustTime: boolean; // 낮에 아직 시간 늘리기/줄이기를 안 썼는지
   hostId: string;
   me: { id: string; name: string; role: Role | null; alive: boolean; isHost: boolean };
   players: PublicPlayer[];
-  introConfirmed: boolean;
   night: NightView | null;
   popup: { id: number; text: string } | null; // 지난 밤 능력 결과 팝업 (아침에만, 여러 줄이면 \n 으로 구분)
   // 깡패

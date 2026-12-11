@@ -1,5 +1,5 @@
 import { randomBytes, randomInt } from 'node:crypto';
-import { DEFAULT_SETTINGS, DEFENSE_SEC, DISCUSSION_SEC, NIGHT_NEXT_SEC, TIME_ADJUST_SEC, MAX_PLAYERS, MIN_PLAYERS, NIGHT_ORDER, } from './types.js';
+import { DEFAULT_SETTINGS, DEFENSE_SEC, DISCUSSION_SEC, VOTE_SEC, NIGHT_NEXT_SEC, TIME_ADJUST_SEC, MAX_PLAYERS, MIN_PLAYERS, NIGHT_ORDER, } from './types.js';
 export class GameError extends Error {
 }
 export const ROLE_NAMES = {
@@ -41,7 +41,6 @@ export class Room {
     picks = new Map();
     /** 능력이 없는 생존자 중 이번 차례에 '다음'을 누른 사람 */
     nextPressed = new Set();
-    introReady = new Set();
     lastHeals = new Map();
     // 밤
     nightSteps = [];
@@ -112,6 +111,7 @@ export class Room {
     }
     // ───────────────────────── 타이머 ─────────────────────────
     discussionSec = DISCUSSION_SEC.default;
+    voteSec = VOTE_SEC.default;
     timer = null;
     /** 오늘 낮에 시간 늘리기/줄이기를 쓴 사람 */
     timeAdjusted = new Set();
@@ -151,12 +151,10 @@ export class Room {
     hostNext(token) {
         this.requireHost(token);
         switch (this.phase) {
-            case 'day':
-                this.startVote();
-                break; // 토론 시간이 끝나기 전에 방장이 바로 투표를 시작할 수도 있음
+            // 낮 토론은 시간이 끝나야만 투표로 넘어감 (방장도 먼저 시작할 수 없음)
             case 'vote':
                 this.resolveVote();
-                break;
+                break; // 투표는 시간이 끝나기 전에 방장이 먼저 종료할 수 있음
             case 'voteResult':
                 this.accusedId ? this.startDefense() : this.goNextNight();
                 break;
@@ -254,14 +252,20 @@ export class Room {
         this.emit();
     }
     setDiscussionSec(token, sec) {
+        this.discussionSec = this.checkTimeSetting(token, sec, DISCUSSION_SEC);
+        this.emit();
+    }
+    setVoteSec(token, sec) {
+        this.voteSec = this.checkTimeSetting(token, sec, VOTE_SEC);
+        this.emit();
+    }
+    checkTimeSetting(token, sec, { min, max, step }) {
         this.requireHost(token);
         if (this.phase !== 'lobby')
             throw new GameError('대기실에서만 설정을 바꿀 수 있습니다.');
         if (typeof sec !== 'number' || !Number.isFinite(sec))
             throw new GameError('잘못된 값입니다.');
-        const { min, max, step } = DISCUSSION_SEC;
-        this.discussionSec = Math.max(min, Math.min(max, Math.round(sec / step) * step));
-        this.emit();
+        return Math.max(min, Math.min(max, Math.round(sec / step) * step));
     }
     static validateRoles(s, playerCount) {
         if (playerCount < MIN_PLAYERS)
@@ -315,13 +319,13 @@ export class Room {
         }
         this.picks.clear();
         this.nextPressed.clear();
-        this.introReady.clear();
         this.lastHeals.clear();
         this.votes.clear();
         this.finalVotes.clear();
         this.voteResult = null;
         this.accusedId = null;
-        this.setPhase('intro');
+        // 첫날 밤부터 바로 능력 사용
+        this.startNight();
         this.emit();
     }
     /** 방장이 게임을 중단하거나, 종료 후 대기실로 돌아감 */
@@ -475,16 +479,6 @@ export class Room {
     }
     nightNext(token) {
         const me = this.byToken(token);
-        if (this.phase === 'intro') {
-            this.introReady.add(me.id);
-            if (this.players.every(p => this.introReady.has(p.id))) {
-                this.day = 2;
-                this.addLog('첫날 밤이 지나고 둘째 날 낮이 되었습니다. 토론을 시작하세요.');
-                this.startDay();
-            }
-            this.emit();
-            return;
-        }
         if (this.phase !== 'night')
             throw new GameError('밤이 아닙니다.');
         const status = this.nightStatus(me);
@@ -501,18 +495,11 @@ export class Room {
     /** 연결 끊김 등으로 막힌 차례를 방장이 명시적으로 건너뜀. 미완료 능력은 실행하지 않음. */
     hostSkipNightStep(token) {
         this.requireHost(token);
-        if (this.phase === 'intro') {
-            this.day = 2;
-            this.addLog('첫날 밤이 지나고 둘째 날 낮이 되었습니다.');
-            this.startDay();
-        }
-        else if (this.phase === 'night') {
-            if (this.nightStep === 'doctor')
-                this.lastHeals.clear();
-            this.nextNightStep();
-        }
-        else
+        if (this.phase !== 'night')
             throw new GameError('밤에만 건너뛸 수 있습니다.');
+        if (this.nightStep === 'doctor')
+            this.lastHeals.clear();
+        this.nextNightStep();
         this.emit();
     }
     /** 밤 능력 결과는 바로 보여주지 않고 아침에 한 번에 알려줌 */
@@ -633,6 +620,10 @@ export class Room {
         this.votes.clear();
         this.addLog('🗳 투표 시간입니다. 최후의 반론을 할 사람을 지목하세요.');
         this.setPhase('vote', null);
+        this.schedule(this.voteSec * 1000, () => {
+            if (this.phase === 'vote')
+                this.resolveVote();
+        });
     }
     vote(token, targetId) {
         if (this.phase !== 'vote')
@@ -803,6 +794,7 @@ export class Room {
             day: this.day,
             settings: this.settings,
             discussionSec: this.discussionSec,
+            voteSec: this.voteSec,
             timeLeftMs: this.endsAt ? Math.max(0, this.endsAt - Date.now()) : null,
             canAdjustTime: this.phase === 'day' && me.alive && !!this.endsAt && !this.timeAdjusted.has(me.id),
             hostId: this.hostId,
@@ -825,7 +817,6 @@ export class Room {
                     ? (p.role ?? undefined)
                     : undefined,
             })),
-            introConfirmed: this.introReady.has(me.id),
             night: step ? {
                 step, index: this.stepIndex, count: this.nightSteps.length, status,
                 myPick,
