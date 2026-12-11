@@ -1,10 +1,10 @@
-export type Role = 'mafia' | 'spy' | 'citizen' | 'police' | 'doctor' | 'politician' | 'gangster';
+export type Role = 'mafia' | 'spy' | 'citizen' | 'police' | 'doctor' | 'politician' | 'gangster' | 'soldier' | 'reporter';
 
 /**
  * 밤에 차례대로 진행되는 직업 순서 (설정에 있는 직업만 진행, 죽었어도 차례는 그대로 진행).
  * 깡패가 가장 먼저 움직여서, 지목당한 사람은 그날 밤 바로 능력을 쓰지 못한다.
  */
-export const NIGHT_ORDER = ['gangster', 'spy', 'mafia', 'doctor', 'police'] as const;
+export const NIGHT_ORDER = ['gangster', 'spy', 'mafia', 'doctor', 'police', 'reporter'] as const;
 export type NightStep = (typeof NIGHT_ORDER)[number];
 
 export type Phase =
@@ -25,6 +25,8 @@ export interface Settings {
   doctor: number;
   politician: number;
   gangster: number;
+  soldier: number;
+  reporter: number;
 }
 
 export const MAX_PLAYERS = 10;
@@ -50,13 +52,15 @@ export const DEFAULT_SETTINGS: Settings = {
   doctor: 1,
   politician: 0,
   gangster: 0,
+  soldier: 0,
+  reporter: 0,
 };
 
 export interface LogEntry {
   id: number;
   day: number;
   text: string;
-  kind: 'system' | 'death' | 'save' | 'private' | 'result' | 'vote'; // result = 나만 보는 조사/접선 결과(팝업)
+  kind: 'system' | 'death' | 'save' | 'private' | 'result' | 'vote' | 'reveal'; // reveal = 모두에게 직업 공개(기자/군인), result = 나만 보는 조사/접선 결과(팝업)
   to?: string[]; // 지정되면 해당 플레이어에게만 보임
 }
 
@@ -82,7 +86,8 @@ export type NightStatus =
   | 'pick' // 대상을 누르면 바로 완료
   | 'dead' // 사망: 밤에는 아무것도 누르지 않음
   | 'blocked' // 깡패에게 협박당해 능력 사용 불가 → '다음' 한 번
-  | 'contacted'; // (스파이) 이미 접선함 → '다음' 한 번
+  | 'contacted' // (스파이) 이미 접선함 → '다음' 한 번
+  | 'used'; // (기자) 이미 특종을 냄 → '다음' 한 번
 
 export interface NightView {
   step: NightStep;
@@ -90,6 +95,7 @@ export interface NightView {
   count: number;
   status: NightStatus;
   canNext: boolean; // 지금 '다음'을 누를 수 있는지 (능력이 없는 생존자만)
+  canPass: boolean; // (기자) 능력을 쓰지 않고 '스킵'할 수 있는지
   done: boolean; // 이번 차례에서 내 할 일을 마쳤는지
   myPick: string | null;
   /** 함께 고르는 같은 직업 동료 (본인 제외). 모두 같은 사람을 고르면 넘어감 */

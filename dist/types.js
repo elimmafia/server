@@ -2,7 +2,7 @@
  * 밤에 차례대로 진행되는 직업 순서 (설정에 있는 직업만 진행, 죽었어도 차례는 그대로 진행).
  * 깡패가 가장 먼저 움직여서, 지목당한 사람은 그날 밤 바로 능력을 쓰지 못한다.
  */
-export const NIGHT_ORDER = ['gangster', 'spy', 'mafia', 'doctor', 'police'];
+export const NIGHT_ORDER = ['gangster', 'spy', 'mafia', 'doctor', 'police', 'reporter'];
 export const MAX_PLAYERS = 10;
 export const MIN_PLAYERS = 4;
 /** 낮 토론 시간(초): 방장이 대기실에서 정함 */
@@ -24,4 +24,6 @@ export const DEFAULT_SETTINGS = {
     doctor: 1,
     politician: 0,
     gangster: 0,
+    soldier: 0,
+    reporter: 0,
 };

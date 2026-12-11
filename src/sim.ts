@@ -13,7 +13,7 @@ function setup(roles: Role[]) {
   const room = new Room('TEST', () => {});
   const tokens = roles.map((_, i) => `token-${i}-xxxxxxxxxxxxxxxx`);
   tokens.forEach((t,i) => room.join(t, `P${i}`, `s${i}`));
-  const settings = Object.fromEntries(['mafia','spy','police','doctor','politician','gangster'].map(r => [r, roles.filter(x=>x===r).length]));
+  const settings = Object.fromEntries(['mafia','spy','police','doctor','politician','gangster','soldier','reporter'].map(r => [r, roles.filter(x=>x===r).length]));
   room.updateSettings(tokens[0], settings);
   room.start(tokens[0]);
   room.players.forEach((p,i)=>p.role=roles[i]);
@@ -311,21 +311,84 @@ function setup(roles: Role[]) {
   fire();fire();assert.equal(room.phase,'voteResult');fire();assert.equal(room.phase,'night');
 }
 
+// 군인: 마피아 공격을 한 번 버티고 모두에게 공개, 두 번째 공격에 사망
+{
+  const {room,r,tokens,id,v,step,choose,dummies}=setup(['mafia','soldier','doctor','citizen','citizen','citizen']);
+  step('mafia');choose(0,1);dummies();step('doctor');choose(2,3);dummies();
+  assert.equal(room.phase,'day');
+  assert.equal(room.players[1].alive,true,'군인은 첫 공격을 버팀');
+  assert.equal(v(4).players[1].role,'soldier','모두에게 군인 공개');
+  assert.ok(v(4).log.some(l=>l.kind==='reveal'&&l.text.includes('군인')));
+  assert.equal(v(4).players[2].role,undefined,'다른 사람 직업은 그대로 비공개');
+  fireRoom(r);fireRoom(r);fireRoom(r);assert.equal(room.phase,'night');
+  step('mafia');choose(0,1);dummies();step('doctor');choose(2,4);dummies();
+  assert.equal(room.players[1].alive,false,'두 번째 공격에는 사망');
+}
+// 군인: 의사가 치료하면 버티기를 쓰지 않음, 깡패에게 맞은 밤에는 버티지 못함
+{
+  const {room,r,v,step,choose,dummies}=setup(['mafia','soldier','doctor','gangster','citizen','citizen','citizen']);
+  step('mafia');choose(0,1);dummies();step('doctor');choose(2,1);dummies();
+  assert.equal(room.players[1].alive,true);
+  assert.equal(r.soldierArmorUsed.size,0,'치료받으면 버티기 그대로');
+  assert.equal(v(4).players[1].role,undefined,'치료받으면 공개되지 않음');
+  fireRoom(r);fireRoom(r);fireRoom(r);assert.equal(room.phase,'night');
+  step('gangster');choose(3,1);dummies();step('mafia');choose(0,1);dummies();step('doctor');choose(2,4);dummies();
+  assert.equal(room.players[1].alive,false,'협박당한 밤에는 버티지 못함');
+}
+// 기자: 고른 사람의 직업이 다음 아침 모두에게 공개, 게임당 1번, 스킵 가능
+{
+  const {room,r,tokens,id,v,step,choose}=setup(['mafia','reporter','doctor','citizen','citizen','citizen']);
+  step('reporter');
+  assert.equal(v(1).night!.status,'pick');assert.equal(v(1).night!.canPass,true);
+  assert.equal(v(3).night!.canPass,false);
+  assert.throws(()=>room.nightPass(tokens[3]),'기자만 스킵');
+  assert.throws(()=>choose(1,1),'자기 자신은 불가');
+  choose(1,0);
+  assert.equal(v(3).players[0].role,undefined,'밤에는 아직 비공개');
+  for(let i=0;i<6;i++) if(v(i).night?.canNext) room.nightNext(tokens[i]);
+  assert.equal(room.phase,'day');
+  for(let i=2;i<6;i++) assert.equal(v(i).players[0].role,'mafia','아침에 모두에게 공개');
+  assert.ok(v(3).log.some(l=>l.kind==='reveal'&&l.text.includes('[P0]님의 직업은 [마피아]')));
+  assert.ok(v(1).log.some(l=>l.kind==='private'&&l.text.includes('취재')));
+  assert.ok(!v(3).log.some(l=>l.text.includes('취재')));
+  fireRoom(r);fireRoom(r);fireRoom(r);assert.equal(room.phase,'night');
+  step('reporter');
+  assert.equal(v(1).night!.status,'used','두 번째 밤에는 사용 불가');
+  assert.throws(()=>choose(1,2));
+}
+{
+  const {room,r,tokens,v,step,choose}=setup(['mafia','reporter','doctor','citizen','citizen','citizen']);
+  step('reporter');
+  room.nightPass(tokens[1]);
+  assert.throws(()=>choose(1,0),'스킵 후에는 선택 불가');
+  assert.equal(v(1).night!.done,true);
+  for(let i=0;i<6;i++) if(v(i).night?.canNext) room.nightNext(tokens[i]);
+  assert.equal(room.phase,'day');
+  assert.ok(!v(3).log.some(l=>l.kind==='reveal'));
+  fireRoom(r);fireRoom(r);fireRoom(r);step('reporter');
+  assert.equal(v(1).night!.status,'pick','스킵하면 다음 밤에 다시 쓸 수 있음');
+  // 15초 지나면 기자도 스킵한 것으로 처리
+  fireRoom(r);assert.equal(room.phase,'day');assert.equal(r.reporterUsed.size,0);
+}
+
 // 300 complete games through public manual progression methods.
 const results: Record<string,number>={};
 for(let run=0;run<300;run++) {
-  const g=setup(['mafia','spy','doctor','police','gangster','citizen','citizen','citizen']);
+  const g=setup(run%2 ? ['mafia','spy','doctor','police','gangster','citizen','citizen','citizen']
+    : ['mafia','mafia','spy','doctor','police','gangster','soldier','reporter','citizen','citizen']);
   let guard=0;
   while(g.room.phase!=='ended' && guard++<1500) {
     if(g.room.phase==='night') {
       const active=g.tokens.map((t,i)=>({t,i,v:g.v(i)})).filter(x=>x.v.night!.status==='pick');
       const target=g.room.players.find(p=>p.alive && active.every(x=> {
         const n=x.v.night!;
-        return n.step==='doctor' ? p.id!==n.blockedTarget : n.step==='mafia' ? !g.r.isMafiaSide(p) : p.role!==n.step;
+        return n.step==='doctor' ? p.id!==n.blockedTarget : n.step==='mafia' ? !g.r.isMafiaSide(p)
+          : n.step==='reporter' ? p.role!==n.step && !g.r.revealed.has(p.id) : p.role!==n.step;
       }));
       if(active.length && !target) {g.room.hostSkipNightStep(g.tokens[0]);continue;}
       g.dummies();
       const at=`${g.room.day}-${g.r.stepIndex}-${g.room.phase}`;
+      if(g.r.nightStep==='reporter' && Math.random()<0.5){for(const x of active)g.room.nightPass(x.t);continue;}
       for(const x of active){
         if(`${g.room.day}-${g.r.stepIndex}-${g.room.phase}`!==at)break; // 마피아가 정하면 스파이 선택 전에 끝날 수 있음
         g.room.nightPick(x.t,target!.id);
