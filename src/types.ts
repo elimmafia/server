@@ -32,10 +32,12 @@ export const MIN_PLAYERS = 4;
 
 /** 낮 토론 시간(초): 방장이 대기실에서 정함 */
 export const DISCUSSION_SEC = { min: 30, max: 600, step: 30, default: 120 };
-/** 투표 시간(초): 방장이 대기실에서 정함. 끝나면 자동으로 개표 */
+/** 투표 시간(초): 방장이 대기실에서 정함. 지목 투표와 찬반 투표에 모두 사용. 끝나면 자동으로 개표 */
 export const VOTE_SEC = { min: 10, max: 180, step: 10, default: 30 };
 /** 낮 동안 한 사람당 한 번, 토론 시간을 이만큼 늘리거나 줄일 수 있음 */
 export const TIME_ADJUST_SEC = 15;
+/** 투표 결과/처형 결과 화면을 보여주는 시간. 지나면 자동으로 다음 단계 */
+export const RESULT_SEC = 5;
 /** 최후의 반론 시간 */
 export const DEFENSE_SEC = 30;
 /** 밤에 '다음'을 이 시간 안에 안 누르면 누른 것으로 처리 */
@@ -93,6 +95,8 @@ export interface NightView {
   /** 함께 고르는 같은 직업 동료 (본인 제외). 모두 같은 사람을 고르면 넘어감 */
   team: { id: string; name: string; pick: string | null }[];
   blockedTarget: string | null; // (의사) 어젯밤 치료해서 오늘은 고를 수 없는 사람
+  /** (마피아) 오늘 밤 깡패에게 맞아 능력을 못 쓰는 동료 마피아 이름. 남은 마피아에게 혼자 고르라고 알려줌 */
+  blockedTeammates: string[];
 }
 
 export interface GameView {
@@ -102,7 +106,7 @@ export interface GameView {
   settings: Settings;
   discussionSec: number; // 낮 토론 시간 (대기실에서 방장이 정함)
   voteSec: number; // 투표 시간 (대기실에서 방장이 정함)
-  /** 지금 단계의 남은 시간(ms). 낮 토론, 투표, 최후의 반론, 밤 '다음' 자동 처리에 사용. 타이머가 없으면 null */
+  /** 지금 단계의 남은 시간(ms). 밤 '다음' 자동 처리, 낮 토론, 투표, 결과 화면, 최후의 반론, 찬반 투표에 사용. 타이머가 없으면 null */
   timeLeftMs: number | null;
   canAdjustTime: boolean; // 낮에 아직 시간 늘리기/줄이기를 안 썼는지
   hostId: string;

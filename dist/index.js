@@ -126,7 +126,6 @@ io.on('connection', (socket) => {
     socket.on('day:adjust', handle((room, token, dir) => room.adjustTime(token, Number(dir))));
     socket.on('game:start', handle((room, token) => room.start(token)));
     socket.on('game:lobby', handle((room, token) => room.backToLobby(token)));
-    socket.on('host:next', handle((room, token) => room.hostNext(token)));
     socket.on('night:pick', handle((room, token, targetId) => room.nightPick(token, String(targetId))));
     socket.on('night:next', handle((room, token) => room.nightNext(token)));
     socket.on('night:skip', handle((room, token) => room.hostSkipNightStep(token)));

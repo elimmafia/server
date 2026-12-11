@@ -36,7 +36,6 @@ try {
   assert.ok(clients[police].view!.popup!.text.includes('마피아입니다'));
   assert.equal(clients[0].view!.phase,'day');assert.equal(clients[doctor].view!.me.alive,true);
   assert.ok(clients[0].view!.timeLeftMs!>100000,'낮 토론 타이머');
-  assert.equal((await ack(clients[0].s,'host:next')).ok,false,'방장도 토론 중 투표 시작 불가');
   await send(1,'day:adjust',1);
   assert.equal((await ack(clients[1].s,'day:adjust',-1)).ok,false,'하루 한 번');
   const c=clients[doctor];c.s.disconnect();c.s=io(URL,{transports:['websocket']});c.s.on('state',(v:GameView)=>c.view=v);

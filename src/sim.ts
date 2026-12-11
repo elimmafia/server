@@ -7,6 +7,8 @@ const pending = new Map<object, () => void>();
 globalThis.setTimeout = ((fn: () => void) => { const id = { unref() {} }; pending.set(id, fn); return id; }) as any;
 globalThis.clearTimeout = ((id: object) => { pending.delete(id); }) as any;
 const fire = () => { const fns = [...pending.values()]; pending.clear(); fns.forEach((f) => f()); };
+/** 이 방에 걸린 타이머만 바로 실행 (시간이 다 된 것처럼) */
+const fireRoom = (r: any) => { const fn = pending.get(r.timer); assert.ok(fn, `타이머 없음 (${r.phase})`); pending.delete(r.timer); fn!(); };
 function setup(roles: Role[]) {
   const room = new Room('TEST', () => {});
   const tokens = roles.map((_, i) => `token-${i}-xxxxxxxxxxxxxxxx`);
@@ -18,8 +20,8 @@ function setup(roles: Role[]) {
   const r = room as any;
   const id = (i:number) => room.players[i].id;
   const v = (i:number) => room.viewFor(tokens[i]);
-  /** 방장 '다음'. 낮 토론은 방장이 넘길 수 없으므로 테스트에서는 토론 시간이 끝난 것처럼 바로 투표 시작 */
-  const host = () => room.phase === 'day' ? r.startVote() : room.hostNext(tokens[0]);
+  /** 낮 이후 단계는 모두 시간으로 넘어가므로, 테스트에서는 지금 단계의 시간이 다 된 것처럼 처리 */
+  const host = () => fireRoom(r);
   const step = (role:string) => { while(r.nightStep!==role) room.hostSkipNightStep(tokens[0]); };
   const choose = (i:number,j:number) => room.nightPick(tokens[i],id(j));
   const next = (i:number) => room.nightNext(tokens[i]);
@@ -61,8 +63,7 @@ function setup(roles: Role[]) {
   assert.equal(g.room.players[6].alive,true,'heal saves');
   assert.equal(g.room.phase,'day'); assert.equal(g.room.day,2);
   assert.ok(g.v(0).timeLeftMs!>119000 && g.v(0).timeLeftMs!<=120000,'낮 토론 기본 120초');
-  assert.throws(()=>g.room.hostNext(g.tokens[0]),'방장도 토론 중에 투표를 먼저 시작할 수 없음');
-  assert.throws(()=>g.room.hostNext(g.tokens[1]));
+  assert.equal((g.room as any).hostNext,undefined,'방장이 넘기는 기능 없음');
   assert.ok(g.v(4).popup?.text.includes('마피아입니다'));
   assert.equal(g.v(6).popup,null);
   g.host(); g.host(); g.host();
@@ -161,6 +162,8 @@ function setup(roles: Role[]) {
   assert.equal(g.v(1).night!.step,'mafia');
   assert.equal(g.v(1).night!.status,'blocked','지목된 마피아는 그날 밤 바로 능력 불가');
   assert.deepEqual(g.v(0).night!.team,[],'남은 마피아 혼자');
+  assert.deepEqual(g.v(0).night!.blockedTeammates,['P1'],'남은 마피아에게 맞은 동료를 알려줌');
+  assert.deepEqual(g.v(1).night!.blockedTeammates,[],'맞은 사람 본인에게는 해당 없음');
   g.choose(0,4);assert.equal(g.v(0).night!.done,true);g.dummies();
   assert.equal(g.room.players[4].alive,false,'혼자 고른 대상이 처치됨');
   assert.equal(g.v(1).threatened,true,'다음 날 낮에도 협박 상태');
@@ -251,20 +254,22 @@ function setup(roles: Role[]) {
   assert.ok(room.viewFor(t[3]).log.some(l=>l.text==='⏰ [P1]님이 토론 시간을 15초 늘렸습니다.'));
   for(const i of [3,4,0])room.adjustTime(t[i],-1);
   assert.ok(left()>=44000&&left()<=45000);
-  assert.throws(()=>room.hostNext(t[0]),'방장도 토론 중 투표 시작 불가');
   fire();assert.equal(room.phase,'vote','시간이 끝나면 자동으로 투표');
   assert.ok(room.viewFor(t[0]).timeLeftMs!>39000&&room.viewFor(t[0]).timeLeftMs!<=40000,'투표 시간 40초');
   assert.throws(()=>room.adjustTime(t[1],1));
   // 투표 시간이 끝나면 자동 개표
   for(const x of t)room.vote(x,room.players[1].id);
   fire();assert.equal(room.phase,'voteResult','투표 시간이 끝나면 자동 개표');
-  // 최후의 반론 30초 뒤 자동 찬반 투표
-  room.hostNext(t[0]);assert.equal(room.phase,'defense');
+  // 투표 결과 5초 → 최후의 반론 30초 → 찬반 투표(투표 시간) → 처형 결과 5초 → 밤
+  assert.ok(room.viewFor(t[0]).timeLeftMs!>4000&&room.viewFor(t[0]).timeLeftMs!<=5000,'결과 5초');
+  fire();assert.equal(room.phase,'defense','결과 화면 뒤 자동으로 최후의 반론');
   assert.ok(room.viewFor(t[0]).timeLeftMs!>29000);
   fire();assert.equal(room.phase,'final');
-  // 방장이 먼저 넘기면 남은 타이머는 아무 일도 안 함
-  room.hostNext(t[0]);room.hostNext(t[0]);
-  assert.equal(room.phase,'night');
+  assert.ok(room.viewFor(t[0]).timeLeftMs!>39000&&room.viewFor(t[0]).timeLeftMs!<=40000,'찬반 투표도 투표 시간');
+  room.finalVote(t[0],true);room.finalVote(t[2],true);
+  fire();assert.equal(room.phase,'execution','찬반 투표 시간이 끝나면 자동 개표');
+  assert.ok(room.viewFor(t[0]).timeLeftMs!>4000&&room.viewFor(t[0]).timeLeftMs!<=5000,'처형 결과 5초');
+  fire();assert.equal(room.phase,'night','처형 결과 뒤 자동으로 밤');
   // 밤: 15초 안에 다음을 안 누르면 누른 것으로 처리. 능력 사용자는 직접 골라야 넘어감
   const mafia=room.players.findIndex(p=>p.role==='mafia'&&p.alive);
   assert.ok(room.viewFor(t[0]).timeLeftMs!>14000);
@@ -278,8 +283,11 @@ function setup(roles: Role[]) {
   const deadIdx=room.players.indexOf(target);
   assert.throws(()=>room.adjustTime(t[deadIdx],1));
   assert.equal(room.viewFor(t[deadIdx]).canAdjustTime,false);
-  assert.equal(room.viewFor(t[1===deadIdx?2:1]).canAdjustTime,true);
-  assert.throws(()=>room.hostNext(t[0]),'방장은 토론 중 투표를 시작할 수 없음');
+  assert.equal(room.players[1].alive,false,'찬반 투표 찬성 2 > 반대 0 이라 처형됨');
+  const aliveIdx=room.players.findIndex(p=>p.alive);
+  assert.equal(room.viewFor(t[aliveIdx]).canAdjustTime,true);
+  // 투표가 무효면 결과 5초 뒤 바로 밤
+  fire();fire();assert.equal(room.phase,'voteResult');fire();assert.equal(room.phase,'night');
 }
 
 // 300 complete games through public manual progression methods.

@@ -1,5 +1,5 @@
 import { randomBytes, randomInt } from 'node:crypto';
-import { DEFAULT_SETTINGS, DEFENSE_SEC, DISCUSSION_SEC, VOTE_SEC, NIGHT_NEXT_SEC, TIME_ADJUST_SEC, MAX_PLAYERS, MIN_PLAYERS, NIGHT_ORDER, } from './types.js';
+import { DEFAULT_SETTINGS, DEFENSE_SEC, RESULT_SEC, DISCUSSION_SEC, VOTE_SEC, NIGHT_NEXT_SEC, TIME_ADJUST_SEC, MAX_PLAYERS, MIN_PLAYERS, NIGHT_ORDER, } from './types.js';
 export class GameError extends Error {
 }
 export const ROLE_NAMES = {
@@ -148,29 +148,8 @@ export class Room {
     destroy() {
         this.clearTimer();
     }
-    hostNext(token) {
-        this.requireHost(token);
-        switch (this.phase) {
-            // 낮 토론은 시간이 끝나야만 투표로 넘어감 (방장도 먼저 시작할 수 없음)
-            case 'vote':
-                this.resolveVote();
-                break; // 투표는 시간이 끝나기 전에 방장이 먼저 종료할 수 있음
-            case 'voteResult':
-                this.accusedId ? this.startDefense() : this.goNextNight();
-                break;
-            case 'defense':
-                this.startFinal();
-                break;
-            case 'final':
-                this.resolveFinal();
-                break;
-            case 'execution':
-                this.afterExecution();
-                break;
-            default: throw new GameError('지금은 방장이 넘길 차례가 아닙니다.');
-        }
-        this.emit();
-    }
+    // 낮 이후 단계는 모두 시간으로 자동 진행 (방장이 넘기는 버튼 없음):
+    // 토론 → 투표 → 투표 결과(5초) → 최후의 반론(30초) → 찬반 투표 → 처형 결과(5초) → 밤
     // ───────────────────────── 로비 ─────────────────────────
     join(token, rawName, socketId) {
         const existing = this.players.find((p) => p.token === token);
@@ -675,6 +654,15 @@ export class Room {
             this.addLog(`${why} 투표가 무효 처리되었습니다. 밤이 됩니다.`, 'vote');
         }
         this.setPhase('voteResult', null);
+        // 결과를 5초 보여주고 자동으로 최후의 반론(또는 밤)
+        this.schedule(RESULT_SEC * 1000, () => {
+            if (this.phase !== 'voteResult')
+                return;
+            if (this.accusedId)
+                this.startDefense();
+            else
+                this.goNextNight();
+        });
     }
     /** 최후의 반론: 30초 뒤 자동으로 찬반 투표 */
     startDefense() {
@@ -692,6 +680,11 @@ export class Room {
         const accused = this.byId(this.accusedId);
         this.addLog(`⚖️ [${accused?.name}]님의 처형에 대한 찬반 투표를 시작합니다.`, 'vote');
         this.setPhase('final', null);
+        // 찬반 투표도 투표 시간이 끝나면 자동 개표
+        this.schedule(this.voteSec * 1000, () => {
+            if (this.phase === 'final')
+                this.resolveFinal();
+        });
     }
     finalVote(token, agree) {
         if (this.phase !== 'final')
@@ -730,6 +723,11 @@ export class Room {
             this.addLog(`[${accused?.name}]님이 처형을 면했습니다. ${result}`, 'vote');
         }
         this.setPhase('execution', null);
+        // 처형 결과를 5초 보여주고 자동으로 밤 (또는 게임 종료)
+        this.schedule(RESULT_SEC * 1000, () => {
+            if (this.phase === 'execution')
+                this.afterExecution();
+        });
     }
     afterExecution() {
         if (this.checkWin())
@@ -830,6 +828,9 @@ export class Room {
                         : { id: p.id, name: p.name, pick: this.picks.get(p.id) ?? null })
                     : [],
                 blockedTarget: status === 'pick' && step === 'doctor' ? this.lastHeals.get(me.id) ?? null : null,
+                blockedTeammates: status === 'pick' && step === 'mafia' && me.role === 'mafia'
+                    ? this.players.filter(p => p.id !== me.id && p.alive && p.role === 'mafia' && this.threatened.has(p.id)).map(p => p.name)
+                    : [],
             } : null,
             popup,
             threatened: this.threatened.has(me.id) && me.alive && dayPhases.includes(this.phase),
