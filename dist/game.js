@@ -87,7 +87,7 @@ export class Room {
     alive() {
         return this.players.filter((p) => p.alive);
     }
-    /** 마피아 + 접선한 스파이 = 실제로 함께 처치하는 마피아 팀 */
+    /** 마피아 + 접선한 스파이 = 마피아 팀 (승패 계산용. 처치 대상은 마피아만 정함) */
     isMafiaSide(p) {
         return p.role === 'mafia' || (p.role === 'spy' && this.spyContacted.has(p.id));
     }
@@ -350,22 +350,24 @@ export class Room {
             return 'blocked';
         if (this.nightStep === 'spy' && this.spyContacted.has(p.id))
             return 'contacted';
+        // 스파이는 처치 대상을 정하지 못하고 추천만 한다. 정할 마피아가 없으면 스파이도 다음만 누름
+        if (this.nightStep === 'mafia' && p.role === 'spy' && !this.hasDecidingMafia())
+            return 'wait';
         return 'pick';
+    }
+    /** 오늘 밤 처치 대상을 정할 수 있는 마피아(살아있고 협박당하지 않음)가 있는지 */
+    hasDecidingMafia() {
+        return this.players.some(p => p.alive && p.role === 'mafia' && !this.threatened.has(p.id));
     }
     /** 실제로 능력을 쓰는 사람 (살아있고, 협박/접선 상태가 아닌 이번 차례 직업) */
     actors() { return this.players.filter(p => this.nightStatus(p) === 'pick'); }
     /**
-     * 대상을 결정하는 사람. 마피아 차례에는 살아있는 마피아끼리만 합의한다
-     * (접선한 스파이의 선택은 마피아에게 참고로만 보임 → 스파이 정체가 드러나지 않음).
-     * 마피아가 모두 죽고 스파이만 남았으면 스파이가 정한다.
+     * 대상을 결정하는 사람. 마피아 차례에는 협박당하지 않은 살아있는 마피아끼리만 합의한다
+     * (접선한 스파이의 선택은 마피아에게 추천으로만 보임 → 스파이 정체가 드러나지 않음).
+     * 정할 마피아가 없으면 그날 밤은 아무도 죽지 않는다.
      */
     deciders(actors = this.actors()) {
-        if (this.nightStep === 'mafia') {
-            const mafia = actors.filter(p => p.role === 'mafia');
-            if (mafia.length)
-                return mafia;
-        }
-        return actors;
+        return this.nightStep === 'mafia' ? actors.filter(p => p.role === 'mafia') : actors;
     }
     /** 결정권자 전원이 같은 대상을 골랐으면 그 대상 (혼자면 고르는 즉시) */
     agreedTarget(actors = this.actors()) {
@@ -492,7 +494,7 @@ export class Room {
                     for (const me of active)
                         this.newContacts.add(me.id);
                     const mafia = this.players.filter(p => p.role === 'mafia');
-                    this.addMorningLog(`🕵 접선 성공! [${target.name}]님은 마피아입니다. 마피아는 ${mafia.map(p => `[${p.name}]`).join(', ')}님입니다. 오늘 밤부터 함께 처치 대상을 고릅니다.`, 'result', ids);
+                    this.addMorningLog(`🕵 접선 성공! [${target.name}]님은 마피아입니다. 마피아는 ${mafia.map(p => `[${p.name}]`).join(', ')}님입니다. 다음 밤부터 마피아 차례에 처치 대상을 추천할 수 있습니다. (결정은 마피아가 합니다)`, 'result', ids);
                     // 마피아에게는 누가 스파이인지 알려주지 않는다
                     this.addMorningLog('🕵 스파이가 접선에 성공했습니다.', 'result', mafia.map(p => p.id));
                 }

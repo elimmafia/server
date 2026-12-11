@@ -158,6 +158,31 @@ function setup(roles: Role[]) {
   assert.ok(g.room.viewFor(g.tokens[2]).log.some(l=>l.text.includes('아무도 죽지 않았습니다')));
 }
 {
+  // 마피아1 + 접선한 스파이1: 마피아가 깡패에게 지목되면 그날 밤 아무도 안 죽음 (스파이는 정하지 못함)
+  const g=setup(['mafia','spy','gangster','citizen','citizen','citizen','citizen','citizen','citizen']);g.intro();g.host();g.host();g.host();
+  g.choose(1,0);g.dummies();g.choose(0,3);g.dummies();g.choose(2,0);g.dummies(); // 접선 + 깡패가 마피아 지목
+  assert.equal(g.r.spyContacted.size,1);assert.equal(g.v(0).threatened,true);
+  g.host();g.host();g.host();g.dummies(); // 다음 밤: 스파이 차례(접선함)
+  assert.equal(g.v(0).night!.step,'mafia');
+  assert.equal(g.v(0).night!.status,'blocked');
+  assert.equal(g.v(1).night!.status,'wait','정할 마피아가 없으면 스파이는 다음만');
+  assert.throws(()=>g.choose(1,4));
+  const dead=g.room.players.filter(p=>!p.alive).length;
+  g.dummies();g.choose(2,5);g.dummies();
+  assert.equal(g.room.players.filter(p=>!p.alive).length,dead,'아무도 안 죽음');
+  // 마피아가 죽고 스파이만 남아도 스파이는 처치하지 못함
+  g.room.players[0].alive=false;g.host();g.host();g.host();g.dummies();
+  assert.equal(g.v(1).night!.step,'mafia');assert.equal(g.v(1).night!.status,'wait');
+}
+{
+  // 마피아 2 + 스파이: 스파이 선택은 추천일 뿐, 마피아가 고른 사람이 죽음
+  const g=setup(['mafia','mafia','spy','citizen','citizen','citizen','citizen','citizen']);g.intro();g.host();g.host();g.host();
+  g.choose(2,0);g.dummies();g.choose(0,3);g.choose(1,3);g.dummies();g.host();g.host();g.host();g.dummies();
+  g.choose(2,4);assert.equal(g.v(2).night!.done,false,'스파이 선택만으로는 안 끝남');
+  g.choose(0,5);g.choose(1,5);assert.equal(g.v(2).night!.done,true);g.dummies();
+  assert.equal(g.room.players[5].alive,false);assert.equal(g.room.players[4].alive,true);
+}
+{
   // 스파이가 마피아가 아닌 사람을 조사하면 직업을 알려줌
   const g=setup(['mafia','spy','police','citizen','citizen']);g.intro();g.host();g.host();g.host();
   g.choose(1,2);g.dummies();while(g.room.phase==='night')g.room.hostSkipNightStep(g.tokens[0]);
