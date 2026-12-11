@@ -134,6 +134,8 @@ io.on('connection', (socket: Socket) => {
   );
 
   socket.on('room:settings', handle((room, token, s: Partial<Settings>) => room.updateSettings(token, s ?? {})));
+  socket.on('room:discussion', handle((room, token, sec: number) => room.setDiscussionSec(token, Number(sec))));
+  socket.on('day:adjust', handle((room, token, dir: number) => room.adjustTime(token, Number(dir))));
   socket.on('game:start', handle((room, token) => room.start(token)));
   socket.on('game:lobby', handle((room, token) => room.backToLobby(token)));
   socket.on('host:next', handle((room, token) => room.hostNext(token)));
