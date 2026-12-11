@@ -40,6 +40,8 @@ export const ROLE_NAMES: Record<Role, string> = {
   doctor: '의사',
   politician: '정치인',
   gangster: '깡패',
+  soldier: '군인',
+  reporter: '기자',
 };
 
 const SETTING_LIMITS: Record<keyof Settings, [number, number]> = {
@@ -49,6 +51,8 @@ const SETTING_LIMITS: Record<keyof Settings, [number, number]> = {
   doctor: [0, 2],
   politician: [0, 1],
   gangster: [0, 1],
+  soldier: [0, 1],
+  reporter: [0, 1],
 };
 
 function shuffle<T>(arr: T[]): T[] {
@@ -84,11 +88,19 @@ export class Room {
   private spyChecks = new Map<string, string>();
   private spyContacted = new Set<string>(); // 마피아와 접선한 스파이
   /** 밤 동안 쌓아두었다가 아침에 한 번에 알려주는 능력 결과/행동 기록 */
-  private morningLogs: { text: string; kind: LogEntry['kind']; to: string[] }[] = [];
+  private morningLogs: { text: string; kind: LogEntry['kind']; to?: string[] }[] = [];
   /** 오늘 밤 접선에 성공한 스파이 (아침부터 마피아팀으로 합류) */
   private newContacts = new Set<string>();
   /** 깡패에게 지목당한 사람: 다음 날 투표 무효 + 그날 밤까지 능력 사용 불가 */
   private threatened = new Set<string>();
+  /** 모두에게 직업이 공개된 사람 (군인이 공격을 버텼거나, 기자가 특종을 냄) */
+  private revealed = new Set<string>();
+  /** 오늘 밤 기자가 고른 사람: 아침에 공개 */
+  private pendingReveals = new Set<string>();
+  /** 이미 특종을 낸 기자 (게임당 1번) */
+  private reporterUsed = new Set<string>();
+  /** 이미 공격을 한 번 버틴 군인 */
+  private soldierArmorUsed = new Set<string>();
   // 낮
   private votes = new Map<string, string | null>();
   private voteResult: VoteResult | null = null;
@@ -143,10 +155,15 @@ export class Room {
     return p;
   }
 
-  /** 깡패에게 지목당한 사람의 표는 무효(0표), 정치인은 2표 */
+  /** 원래 가진 표 수: 정치인 2표, 나머지 1표 (게임 종료 판정에 사용) */
+  private baseVotes(p: Player) {
+    return p.role === 'politician' ? 2 : 1;
+  }
+
+  /** 이번 투표에서 실제로 세는 표: 깡패에게 지목당한 사람은 무효(0표) */
   private voteWeight(p: Player) {
     if (this.threatened.has(p.id)) return 0;
-    return p.role === 'politician' ? 2 : 1;
+    return this.baseVotes(p);
   }
 
   // ───────────────────────── 타이머 ─────────────────────────
@@ -289,7 +306,7 @@ export class Room {
 
   static validateRoles(s: Settings, playerCount: number): string | null {
     if (playerCount < MIN_PLAYERS) return `최소 ${MIN_PLAYERS}명이 필요합니다.`;
-    const special = s.mafia + s.spy + s.police + s.doctor + s.politician + s.gangster;
+    const special = s.mafia + s.spy + s.police + s.doctor + s.politician + s.gangster + s.soldier + s.reporter;
     if (special > playerCount) return '직업 수가 인원보다 많습니다.';
     if ((s.mafia + s.spy) * 2 >= playerCount) return '마피아팀(마피아+스파이)은 전체 인원의 절반보다 적어야 합니다.';
     return null;
@@ -312,6 +329,8 @@ export class Room {
     add('doctor', s.doctor);
     add('politician', s.politician);
     add('gangster', s.gangster);
+    add('soldier', s.soldier);
+    add('reporter', s.reporter);
     add('citizen', this.players.length - roles.length);
     const shuffled = shuffle(roles);
 
@@ -320,6 +339,10 @@ export class Room {
     this.day = 1;
     this.threatened.clear();
     this.spyContacted.clear();
+    this.revealed.clear();
+    this.pendingReveals.clear();
+    this.reporterUsed.clear();
+    this.soldierArmorUsed.clear();
     this.players.forEach((p, i) => {
       p.alive = true;
       p.role = shuffled[i];
@@ -357,6 +380,10 @@ export class Room {
     this.voteResult = null;
     this.threatened.clear();
     this.spyContacted.clear();
+    this.revealed.clear();
+    this.pendingReveals.clear();
+    this.reporterUsed.clear();
+    this.soldierArmorUsed.clear();
     this.log = [];
     this.players = this.players.filter((p) => p.connected);
     for (const p of this.players) {
@@ -376,6 +403,7 @@ export class Room {
   private startNight() {
     this.morningLogs = [];
     this.newContacts.clear();
+    this.pendingReveals.clear();
     this.mafiaTarget = null;
     this.doctorTargets.clear();
     this.policeChecks.clear();
@@ -399,7 +427,8 @@ export class Room {
       if (this.phase !== 'night' || `${this.day}-${this.stepIndex}` !== at) return;
       for (const p of this.players) {
         const st = this.nightStatus(p);
-        if (st !== 'dead' && st !== 'pick') this.nextPressed.add(p.id);
+        // 기자는 능력이 선택이라 시간이 지나면 스킵한 것으로 처리
+        if (st !== 'dead' && (st !== 'pick' || this.nightStep === 'reporter')) this.nextPressed.add(p.id);
       }
       this.advanceIfStepDone();
     });
@@ -430,6 +459,7 @@ export class Room {
     if (!this.isMyStep(p, this.nightStep)) return 'wait';
     if (this.threatened.has(p.id)) return 'blocked';
     if (this.nightStep === 'spy' && this.spyContacted.has(p.id)) return 'contacted';
+    if (this.nightStep === 'reporter' && this.reporterUsed.has(p.id)) return 'used';
     // 스파이는 처치 대상을 정하지 못하고 추천만 한다. 정할 마피아가 없으면 스파이도 다음만 누름
     if (this.nightStep === 'mafia' && p.role === 'spy' && !this.hasDecidingMafia()) return 'wait';
     return 'pick';
@@ -466,7 +496,7 @@ export class Room {
   private stepDoneFor(p: Player) {
     const status = this.nightStatus(p);
     if (status === 'dead') return true;
-    if (status === 'pick') return this.actorsAgreed();
+    if (status === 'pick') return this.actorsAgreed() || (this.nightStep === 'reporter' && this.nextPressed.has(p.id));
     return this.nextPressed.has(p.id);
   }
 
@@ -488,9 +518,20 @@ export class Room {
     if (step === 'mafia' && (target.role === 'mafia' || target.id === me.id)) throw new GameError('같은 마피아 팀은 선택할 수 없습니다.');
     if (step !== 'mafia' && step !== 'doctor' && target.role === step) throw new GameError('같은 직업은 선택할 수 없습니다.');
     if (step === 'doctor' && this.lastHeals.get(me.id) === target.id) throw new GameError('연속으로 같은 사람을 치료할 수 없습니다.');
-    if (this.actorsAgreed()) throw new GameError('이미 선택을 마쳤습니다.');
+    if (this.actorsAgreed() || this.nextPressed.has(me.id)) throw new GameError('이미 선택을 마쳤습니다.');
+    if (step === 'reporter' && this.revealed.has(target.id)) throw new GameError('이미 직업이 공개된 사람입니다.');
     // 사람을 누르면 바로 선택 완료 (동료가 있으면 모두 같은 사람을 고르는 순간 완료)
     this.picks.set(me.id, targetId);
+    this.advanceIfStepDone();
+    this.emit();
+  }
+
+  /** (기자) 이번 밤에는 특종을 내지 않고 넘어감 */
+  nightPass(token: string) {
+    const me = this.byToken(token);
+    if (this.nightStatus(me) !== 'pick' || this.nightStep !== 'reporter') throw new GameError('지금은 스킵할 수 없습니다.');
+    if (this.actorsAgreed() || this.nextPressed.has(me.id)) throw new GameError('이미 완료했습니다.');
+    this.nextPressed.add(me.id);
     this.advanceIfStepDone();
     this.emit();
   }
@@ -517,7 +558,7 @@ export class Room {
   }
 
   /** 밤 능력 결과는 바로 보여주지 않고 아침에 한 번에 알려줌 */
-  private addMorningLog(text: string, kind: LogEntry['kind'], to: string[]) {
+  private addMorningLog(text: string, kind: LogEntry['kind'], to?: string[]) {
     this.morningLogs.push({ text, kind, to });
   }
 
@@ -528,6 +569,12 @@ export class Room {
     if (!target) return;
     const ids = active.map(p => p.id);
     switch (step) {
+      case 'reporter':
+        for (const me of active) this.reporterUsed.add(me.id);
+        this.pendingReveals.add(target.id);
+        this.addMorningLog(`📰 [${target.name}]님의 직업을 취재했습니다.`, 'private', ids);
+        this.addMorningLog(`📰 기자의 특종! [${target.name}]님의 직업은 [${ROLE_NAMES[target.role!]}]입니다.`, 'reveal');
+        break;
       case 'mafia':
         this.mafiaTarget = target.id;
         this.addMorningLog(`🔪 [${target.name}]님을 처치 대상으로 정했습니다.`, 'private', ids);
@@ -573,6 +620,11 @@ export class Room {
     if (victim && victim.alive) {
       if (healed.has(victim.id)) {
         this.addLog(`💉 의사가 피해자 치료에 성공했습니다!`, 'save');
+      } else if (victim.role === 'soldier' && !this.soldierArmorUsed.has(victim.id) && !this.threatened.has(victim.id)) {
+        // 군인은 공격을 한 번 버티고 모두에게 정체가 드러남 (깡패에게 맞은 밤에는 버티지 못함)
+        this.soldierArmorUsed.add(victim.id);
+        this.revealed.add(victim.id);
+        this.addLog(`🪖 [${victim.name}]님은 군인이라 마피아의 공격을 버텼습니다! 다음 공격은 버티지 못합니다.`, 'reveal');
       } else {
         victim.alive = false;
         this.addLog(`🔪 [${victim.name}]님이 마피아에게 살해당했습니다.`, 'death');
@@ -590,6 +642,8 @@ export class Room {
     // 지난 밤 능력 결과를 아침에 한 번에 공개 (접선도 이때부터 적용)
     for (const id of this.newContacts) this.spyContacted.add(id);
     this.newContacts.clear();
+    for (const id of this.pendingReveals) this.revealed.add(id);
+    this.pendingReveals.clear();
     for (const l of this.morningLogs) this.addLog(l.text, l.kind, l.to);
     this.morningLogs = [];
 
@@ -763,17 +817,27 @@ export class Room {
   }
 
   /**
-   * 마피아팀 = 마피아 + 접선한 스파이. 접선 전 스파이는 인원에 포함하지 않는다.
-   * 마피아팀이 전멸하면 시민 승리, 마피아팀 수 ≥ 나머지 수면 마피아 승리.
+   * 마피아팀 = 마피아 + 접선한 스파이. 접선 전 스파이는 나머지 쪽에 포함한다.
+   * 마피아팀이 전멸하면 시민 승리.
+   * 사람 수가 아니라 표 수로 비교한다: 마피아팀 표 ≥ 나머지 표면 마피아 승리 (정치인은 2표).
+   * 예) 마피아 3 vs 정치인 포함 3명 → 3표 vs 4표 → 아직 안 끝남.
+   * 깡패 협박은 그날 투표만 무효로 할 뿐이라, 종료 판정에서는 원래 표 수로 센다.
    */
   private checkWin(): boolean {
     const alive = this.alive();
-    const mafia = alive.filter((p) => this.isMafiaSide(p)).length;
-    const others = alive.length - mafia;
-    if (mafia === 0) this.endGame('citizen');
-    else if (mafia >= others) this.endGame('mafia');
-    else return false;
-    return true;
+    const mafiaSide = alive.filter((p) => this.isMafiaSide(p));
+    if (mafiaSide.length === 0) {
+      this.endGame('citizen');
+      return true;
+    }
+    const sum = (list: Player[]) => list.reduce((n, p) => n + this.baseVotes(p), 0);
+    const mafiaVotes = sum(mafiaSide);
+    const otherVotes = sum(alive.filter((p) => !this.isMafiaSide(p)));
+    if (mafiaVotes >= otherVotes) {
+      this.endGame('mafia');
+      return true;
+    }
+    return false;
   }
 
   private endGame(winner: 'mafia' | 'citizen') {
@@ -839,6 +903,7 @@ export class Room {
             !me.alive ||
             p.id === me.id ||
             ended ||
+            (this.phase !== 'lobby' && this.revealed.has(p.id)) ||
             // 마피아팀은 마피아를 서로 알지만, 접선한 스파이의 정체는 마피아에게 숨긴다
             (iAmMafiaSide && p.role === 'mafia') ||
             (this.phase !== 'lobby' &&
@@ -851,6 +916,7 @@ export class Room {
         step, index: this.stepIndex, count: this.nightSteps.length, status,
         myPick,
         canNext: status !== 'pick' && status !== 'dead' && !this.nextPressed.has(me.id),
+        canPass: status === 'pick' && step === 'reporter' && !this.nextPressed.has(me.id) && !this.actorsAgreed(),
         done: stepDone,
         team: status === 'pick'
           ? active.filter(p => p.id !== me.id).map((p, i) =>

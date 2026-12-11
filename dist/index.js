@@ -127,6 +127,7 @@ io.on('connection', (socket) => {
     socket.on('game:start', handle((room, token) => room.start(token)));
     socket.on('game:lobby', handle((room, token) => room.backToLobby(token)));
     socket.on('night:pick', handle((room, token, targetId) => room.nightPick(token, String(targetId))));
+    socket.on('night:pass', handle((room, token) => room.nightPass(token)));
     socket.on('night:next', handle((room, token) => room.nightNext(token)));
     socket.on('night:skip', handle((room, token) => room.hostSkipNightStep(token)));
     socket.on('vote:cast', handle((room, token, targetId) => room.vote(token, targetId == null ? null : String(targetId))));
