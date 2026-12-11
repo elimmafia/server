@@ -13,14 +13,8 @@ try {
   for(let i=1;i<4;i++)await send(i,'room:join',{code:created.code,name:`P${i}`,token:clients[i].token});
   assert.equal((await ack(clients[1].s,'game:start')).ok,false);
   await send(0,'room:settings',{mafia:1,police:1,doctor:1});await send(0,'game:start');
-  assert.equal(clients[0].view!.phase,'intro');
-  for(let i=0;i<4;i++)await send(i,'night:next');
-  assert.equal(clients[0].view!.day,2);
-  assert.equal((await ack(clients[1].s,'host:next')).ok,false);
-  await send(0,'host:next');
-  for(let i=0;i<4;i++)await send(i,'vote:cast',null);
-  await wait(2700);assert.equal(clients[0].view!.phase,'vote','no auto advance');
-  await send(0,'host:next');await send(0,'host:next');
+  assert.equal(clients[0].view!.phase,'night','첫날 확인 턴 없이 바로 밤');
+  assert.equal(clients[0].view!.day,1);
   const mafia=clients.findIndex(c=>c.view!.me.role==='mafia');
   const doctor=clients.findIndex(c=>c.view!.me.role==='doctor');
   const police=clients.findIndex(c=>c.view!.me.role==='police');
@@ -41,6 +35,9 @@ try {
   await send(police,'night:pick',clients[mafia].view!.me.id);await othersTap(police);
   assert.ok(clients[police].view!.popup!.text.includes('마피아입니다'));
   assert.equal(clients[0].view!.phase,'day');assert.equal(clients[doctor].view!.me.alive,true);
+  assert.ok(clients[0].view!.timeLeftMs!>100000,'낮 토론 타이머');
+  await send(1,'day:adjust',1);
+  assert.equal((await ack(clients[1].s,'day:adjust',-1)).ok,false,'하루 한 번');
   const c=clients[doctor];c.s.disconnect();c.s=io(URL,{transports:['websocket']});c.s.on('state',(v:GameView)=>c.view=v);
   await wait(200);await send(doctor,'room:join',{code:created.code,name:'ignored',token:c.token});
   assert.equal(c.view!.me.role,'doctor');
