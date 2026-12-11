@@ -25,22 +25,20 @@ try {
   const doctor=clients.findIndex(c=>c.view!.me.role==='doctor');
   const police=clients.findIndex(c=>c.view!.me.role==='police');
   const target=clients[doctor].view!.me.id;
-  /** 능력이 없는 사람은 다음 → (1~5초 대기) → 다음 */
-  const tapTwice=async(i:number)=>{
-    await send(i,'night:next');
-    const ms=clients[i].view!.night!.tapReadyInMs!;
-    assert.ok(ms>=900&&ms<=5000,'second tap delay 1~5s');
-    assert.equal((await ack(clients[i].s,'night:next')).ok,false,'second tap too early');
-    await wait(ms+150);await send(i,'night:next');
+  /** 능력이 없는 사람은 다음을 한 번 */
+  const othersTap=async(actor:number)=>{
+    const [first,...rest]=[0,1,2,3].filter(i=>i!==actor);
+    await send(first,'night:next');
+    assert.equal((await ack(clients[first].s,'night:next')).ok,false,'only one tap');
+    for(const i of rest)await send(i,'night:next');
   };
-  const othersTap=(actor:number)=>Promise.all([0,1,2,3].filter(i=>i!==actor).map(tapTwice));
   await send(mafia,'night:pick',target);
   assert.equal(clients[police].view!.night!.myPick,null);
-  await send(mafia,'night:next');
+  assert.equal(clients[mafia].view!.night!.done,true,'pick finishes immediately');
   assert.equal(clients[0].view!.night!.step,'mafia','waits for everyone');
   await othersTap(mafia);
-  await send(doctor,'night:pick',target);await send(doctor,'night:next');await othersTap(doctor);
-  await send(police,'night:pick',clients[mafia].view!.me.id);await send(police,'night:next');await othersTap(police);
+  await send(doctor,'night:pick',target);await othersTap(doctor);
+  await send(police,'night:pick',clients[mafia].view!.me.id);await othersTap(police);
   assert.ok(clients[police].view!.popup!.text.includes('마피아입니다'));
   assert.equal(clients[0].view!.phase,'day');assert.equal(clients[doctor].view!.me.alive,true);
   const c=clients[doctor];c.s.disconnect();c.s=io(URL,{transports:['websocket']});c.s.on('state',(v:GameView)=>c.view=v);

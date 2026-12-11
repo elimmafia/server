@@ -39,10 +39,8 @@ export class Room {
     winner = null;
     lastActive = Date.now();
     picks = new Map();
-    confirmed = new Set();
-    /** 능력이 없는 생존자가 이번 차례에 '다음'을 누른 횟수와 두 번째 활성화 시각 */
-    taps = new Map();
-    tapReadyAt = new Map();
+    /** 능력이 없는 생존자 중 이번 차례에 '다음'을 누른 사람 */
+    nextPressed = new Set();
     introReady = new Set();
     lastHeals = new Map();
     // 밤
@@ -270,7 +268,7 @@ export class Room {
             this.addLog(`동료 마피아: ${mafia.map((m) => m.name).join(', ')}`, 'private', mafia.map((m) => m.id));
         }
         this.picks.clear();
-        this.confirmed.clear();
+        this.nextPressed.clear();
         this.introReady.clear();
         this.lastHeals.clear();
         this.votes.clear();
@@ -322,9 +320,7 @@ export class Room {
     }
     resetStepProgress() {
         this.picks.clear();
-        this.confirmed.clear();
-        this.taps.clear();
-        this.tapReadyAt.clear();
+        this.nextPressed.clear();
     }
     nextNightStep() {
         this.resetStepProgress();
@@ -337,7 +333,7 @@ export class Room {
     }
     /**
      * 사망자는 밤에 아무것도 하지 않는다. 생존자 중 이번 차례 직업이면 'pick',
-     * 나머지는 모두 '다음'을 두 번 눌러 위장한다 (협박/접선으로 능력을 못 쓰는 경우 포함).
+     * 나머지는 '다음'을 한 번 누른다 (협박/접선으로 능력을 못 쓰는 경우 포함).
      */
     nightStatus(p) {
         if (!p.alive)
@@ -352,13 +348,25 @@ export class Room {
     }
     /** 실제로 능력을 쓰는 사람 (살아있고, 협박/접선 상태가 아닌 이번 차례 직업) */
     actors() { return this.players.filter(p => this.nightStatus(p) === 'pick'); }
+    /** 능력 사용자 전원이 같은 대상을 골랐는지 (혼자면 고르는 즉시 true) */
+    actorsAgreed(actors = this.actors()) {
+        const target = actors.length ? this.picks.get(actors[0].id) : undefined;
+        return !!target && actors.every(p => this.picks.get(p.id) === target);
+    }
     stepDoneFor(p) {
         const status = this.nightStatus(p);
         if (status === 'dead')
             return true;
         if (status === 'pick')
-            return this.confirmed.has(p.id);
-        return (this.taps.get(p.id) ?? 0) >= 2;
+            return this.actorsAgreed();
+        return this.nextPressed.has(p.id);
+    }
+    /** 살아있는 모든 사람이 할 일을 마치면 다음 차례로 (사망자는 기다리지 않음) */
+    advanceIfStepDone() {
+        if (this.players.every(p => this.stepDoneFor(p))) {
+            this.applyNightStep(this.actors());
+            this.nextNightStep();
+        }
     }
     nightPick(token, targetId) {
         const me = this.byToken(token);
@@ -374,10 +382,11 @@ export class Room {
             throw new GameError('같은 직업은 선택할 수 없습니다.');
         if (step === 'doctor' && this.lastHeals.get(me.id) === target.id)
             throw new GameError('연속으로 같은 사람을 치료할 수 없습니다.');
-        if (this.picks.get(me.id) !== targetId) {
-            this.picks.set(me.id, targetId);
-            this.confirmed.clear();
-        }
+        if (this.actorsAgreed())
+            throw new GameError('이미 선택을 마쳤습니다.');
+        // 사람을 누르면 바로 선택 완료 (동료가 있으면 모두 같은 사람을 고르는 순간 완료)
+        this.picks.set(me.id, targetId);
+        this.advanceIfStepDone();
         this.emit();
     }
     nightNext(token) {
@@ -397,28 +406,12 @@ export class Room {
         const status = this.nightStatus(me);
         if (status === 'dead')
             throw new GameError('사망한 플레이어는 밤에 누를 필요가 없습니다.');
-        const actors = this.actors();
-        if (status === 'pick') {
-            const target = this.picks.get(me.id);
-            if (!target || actors.some(p => this.picks.get(p.id) !== target))
-                throw new GameError('동료 모두 같은 사람을 선택해야 합니다.');
-            this.confirmed.add(me.id);
-        }
-        else {
-            const n = this.taps.get(me.id) ?? 0;
-            if (n >= 2)
-                throw new GameError('이미 완료했습니다. 다른 사람을 기다려 주세요.');
-            if (n === 1 && Date.now() < (this.tapReadyAt.get(me.id) ?? 0))
-                throw new GameError('잠시 후 다시 눌러주세요.');
-            this.taps.set(me.id, n + 1);
-            if (n === 0)
-                this.tapReadyAt.set(me.id, Date.now() + randomInt(1000, 5001));
-        }
-        // 살아있는 모든 사람이 할 일을 마치면 다음 차례로 (사망자는 기다리지 않음)
-        if (this.players.every(p => this.stepDoneFor(p))) {
-            this.applyNightStep(actors);
-            this.nextNightStep();
-        }
+        if (status === 'pick')
+            throw new GameError('대상을 선택하세요.');
+        if (this.nextPressed.has(me.id))
+            throw new GameError('이미 완료했습니다. 다른 사람을 기다려 주세요.');
+        this.nextPressed.add(me.id);
+        this.advanceIfStepDone();
         this.emit();
     }
     /** 연결 끊김 등으로 막힌 차례를 방장이 명시적으로 건너뜀. 미완료 능력은 실행하지 않음. */
@@ -653,9 +646,6 @@ export class Room {
         const status = this.phase === 'night' ? this.nightStatus(me) : 'wait';
         const active = this.phase === 'night' ? this.actors() : [];
         const myPick = this.picks.get(me.id) ?? null;
-        const same = !!myPick && active.every(p => this.picks.get(p.id) === myPick);
-        const myTaps = this.taps.get(me.id) ?? 0;
-        const tapReadyInMs = myTaps === 1 ? Math.max(0, (this.tapReadyAt.get(me.id) ?? 0) - Date.now()) : null;
         const stepDone = step ? this.stepDoneFor(me) : false;
         const popup = [...this.log].reverse().find(l => l.kind === 'result' && l.to?.includes(me.id));
         const dayPhases = ['day', 'vote', 'voteResult', 'defense', 'final', 'execution'];
@@ -678,28 +668,24 @@ export class Room {
                 alive: p.alive,
                 connected: p.connected,
                 isHost: p.id === this.hostId,
-
                 // 사망한 관전자에게는 모든 플레이어 직업 공개
-                role:
-                    !me.alive ||
+                role: !me.alive ||
                     p.id === me.id ||
                     ended ||
                     (iAmMafiaSide && this.isMafiaSide(p)) ||
                     (this.phase !== 'lobby' &&
-                    me.role !== 'citizen' &&
-                    me.role === p.role)
-                        ? (p.role ?? undefined)
-                        : undefined,
+                        me.role !== 'citizen' &&
+                        me.role === p.role)
+                    ? (p.role ?? undefined)
+                    : undefined,
             })),
             introConfirmed: this.introReady.has(me.id),
             night: step ? {
                 step, index: this.stepIndex, count: this.nightSteps.length, status,
-                myPick, confirmed: this.confirmed.has(me.id),
-                canNext: status === 'pick' ? !this.confirmed.has(me.id) && same : status !== 'dead' && myTaps < 2,
-                taps: myTaps,
-                tapReadyInMs,
+                myPick,
+                canNext: status !== 'pick' && status !== 'dead' && !this.nextPressed.has(me.id),
                 done: stepDone,
-                team: status === 'pick' ? active.filter(p => p.id !== me.id).map(p => ({ id: p.id, name: p.name, pick: this.picks.get(p.id) ?? null, confirmed: this.confirmed.has(p.id) })) : [],
+                team: status === 'pick' ? active.filter(p => p.id !== me.id).map(p => ({ id: p.id, name: p.name, pick: this.picks.get(p.id) ?? null })) : [],
                 blockedTarget: status === 'pick' && step === 'doctor' ? this.lastHeals.get(me.id) ?? null : null,
             } : null,
             popup: popup ? { id: popup.id, text: popup.text } : null,

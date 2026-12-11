@@ -63,27 +63,22 @@ export interface VoteResult {
 
 /** 밤 차례에서 내 상태 */
 export type NightStatus =
-  | 'wait' // 내 직업 차례가 아님 → '다음'을 두 번 눌러 위장
-  | 'pick' // 대상을 고르고 '다음'
+  | 'wait' // 내 직업 차례가 아님 → '다음'을 한 번 누름
+  | 'pick' // 대상을 누르면 바로 완료
   | 'dead' // 사망: 밤에는 아무것도 누르지 않음
-  | 'blocked' // 깡패에게 협박당해 능력 사용 불가 → '다음' 두 번
-  | 'contacted'; // (스파이) 이미 접선함 → '다음' 두 번
+  | 'blocked' // 깡패에게 협박당해 능력 사용 불가 → '다음' 한 번
+  | 'contacted'; // (스파이) 이미 접선함 → '다음' 한 번
 
 export interface NightView {
   step: NightStep;
   index: number;
   count: number;
   status: NightStatus;
-  canNext: boolean; // 지금 '다음'을 누를 수 있는지
-  /** 능력이 없는 사람의 '다음' 누른 횟수 (0~2). 모든 생존자가 밤마다 두 번 누르게 해서 직업을 숨김 */
-  taps: number;
-  /** 두 번째 '다음'이 활성화되기까지 남은 시간(ms). 1~5초 무작위 */
-  tapReadyInMs: number | null;
+  canNext: boolean; // 지금 '다음'을 누를 수 있는지 (능력이 없는 생존자만)
   done: boolean; // 이번 차례에서 내 할 일을 마쳤는지
   myPick: string | null;
-  confirmed: boolean; // 내가 '다음'을 눌렀는지
-  /** 함께 고르는 같은 직업 동료 (본인 제외). 모두 같은 사람을 고르고 '다음'을 눌러야 넘어감 */
-  team: { id: string; name: string; pick: string | null; confirmed: boolean }[];
+  /** 함께 고르는 같은 직업 동료 (본인 제외). 모두 같은 사람을 고르면 넘어감 */
+  team: { id: string; name: string; pick: string | null }[];
   blockedTarget: string | null; // (의사) 어젯밤 치료해서 오늘은 고를 수 없는 사람
 }
 

@@ -17,16 +17,13 @@ function setup(roles: Role[]) {
   const step = (role:string) => { while(r.nightStep!==role) room.hostSkipNightStep(tokens[0]); };
   const choose = (i:number,j:number) => room.nightPick(tokens[i],id(j));
   const next = (i:number) => room.nightNext(tokens[i]);
-  /** 능력이 없는 생존자 전원이 '다음'을 두 번 누름 (테스트에서는 1~5초 대기를 건너뜀) */
+  /** 능력이 없는 생존자 전원이 '다음'을 한 번 누름 */
   const dummies = () => {
     const at = `${room.day}-${r.stepIndex}-${room.phase}`;
-    const list = tokens.map((t,i)=>({t,i,st:room.viewFor(t).night?.status})).filter(x=>x.st && x.st!=='pick' && x.st!=='dead');
+    const list = tokens.map((t,i)=>({t,i,v:room.viewFor(t).night})).filter(x=>x.v && x.v.status!=='pick' && x.v.status!=='dead' && x.v.canNext);
     for (const x of list) {
       if (`${room.day}-${r.stepIndex}-${room.phase}` !== at) return;
-      const pid = room.players[x.i].id;
-      while ((r.taps.get(pid) ?? 0) < 2 && `${room.day}-${r.stepIndex}-${room.phase}` === at) {
-        r.tapReadyAt.set(pid, 0); room.nightNext(x.t);
-      }
+      room.nightNext(x.t);
     }
   };
   return {room,r,tokens,id,v,host,intro,step,choose,next,dummies};
@@ -45,28 +42,28 @@ function setup(roles: Role[]) {
   g.host(); g.host(); g.host(); // no votes -> night
   assert.equal(g.room.phase,'night');
   g.choose(0,6); g.choose(1,7);
-  assert.throws(()=>g.next(0),'mismatched picks');
-  g.choose(1,6); g.next(0);
-  assert.equal(g.v(0).night!.confirmed,true);
-  g.choose(1,7); assert.equal(g.v(0).night!.confirmed,false,'change resets confirmations');
-  g.choose(1,6); g.next(0); g.next(1);
+  assert.throws(()=>g.next(0),'능력 사용자는 다음 버튼 없음');
+  assert.equal(g.v(0).night!.done,false,'동료와 대상이 다르면 미완료');
+  g.choose(1,6);
+  assert.equal(g.v(0).night!.done,true,'모두 같은 대상을 누르면 바로 완료');
+  assert.throws(()=>g.choose(1,7),'완료 후에는 변경 불가');
   assert.equal(g.v(2).night!.step,'mafia','능력 사용자만 끝나서는 넘어가지 않음');
-  // 시민도 다음을 두 번: 두 번째는 1~5초 뒤에만 가능
+  // 시민은 다음을 한 번만
   assert.equal(g.v(6).night!.canNext,true,'시민도 밤에 다음 버튼이 있음');
   g.next(6);
-  assert.ok(g.v(6).night!.tapReadyInMs! >= 900 && g.v(6).night!.tapReadyInMs! <= 5000);
-  assert.throws(()=>g.next(6),'두 번째 다음은 대기 후에만');
+  assert.equal(g.v(6).night!.done,true);assert.equal(g.v(6).night!.canNext,false);
+  assert.throws(()=>g.next(6),'두 번 누를 수 없음');
   g.dummies();
   assert.equal(g.v(2).night!.step,'doctor');
-  g.choose(2,6); g.choose(3,6); g.next(2); g.next(3); g.dummies();
-  g.choose(4,0); g.choose(5,0); g.next(4); g.next(5); g.dummies();
+  g.choose(2,6); g.choose(3,6); g.dummies();
+  g.choose(4,0); g.choose(5,0); g.dummies();
   assert.equal(g.room.players[6].alive,true,'heal saves');
   assert.ok(g.v(4).popup?.text.includes('마피아입니다'));
   assert.equal(g.v(6).popup,null);
   g.host(); g.host(); g.host();
   g.room.hostSkipNightStep(g.tokens[0]);
   assert.throws(()=>g.choose(2,6),'consecutive heal blocked');
-  g.choose(2,2); g.choose(3,2); g.next(2); g.next(3); g.dummies();
+  g.choose(2,2); g.choose(3,2); g.dummies();
   g.room.hostSkipNightStep(g.tokens[0]);
   g.host();g.host();g.host();g.room.hostSkipNightStep(g.tokens[0]);
   assert.throws(()=>g.choose(2,2),'consecutive self heal blocked');
@@ -75,10 +72,10 @@ function setup(roles: Role[]) {
 {
   const g=setup(['mafia','spy','doctor','gangster','police','citizen','citizen']);
   g.intro();g.host();g.host();g.host();
-  g.choose(1,0);g.next(1);g.dummies();
+  g.choose(1,0);g.dummies();
   assert.equal(g.v(0).players[1].role,'spy');
-  g.choose(0,5);g.choose(1,5);g.next(0);g.next(1);g.dummies();
-  g.choose(2,2);g.next(2);g.dummies();g.choose(4,0);g.next(4);g.dummies();g.choose(3,4);g.next(3);g.dummies();
+  g.choose(0,5);g.choose(1,5);g.dummies();
+  g.choose(2,2);g.dummies();g.choose(4,0);g.dummies();g.choose(3,4);g.dummies();
   assert.equal(g.room.players[5].alive,false);
   assert.equal(g.v(4).threatened,true);
   g.host();g.room.vote(g.tokens[4],g.id(0));g.room.vote(g.tokens[6],g.id(0));
@@ -127,10 +124,9 @@ for(let run=0;run<300;run++) {
         return n.step==='doctor' ? p.id!==n.blockedTarget : n.step==='mafia' ? !g.r.isMafiaSide(p) : p.role!==n.step;
       }));
       if(active.length && !target) {g.room.hostSkipNightStep(g.tokens[0]);continue;}
-      for(const x of active)g.room.nightPick(x.t,target!.id);
-      for(const x of active)g.room.nightNext(x.t);
       g.dummies();
-      // 모든 생존자가 정확히 2번(선택+다음 또는 다음+다음) 눌러야 차례가 끝난다
+      for(const x of active)g.room.nightPick(x.t,target!.id);
+      // 모든 생존자가 한 번(대상 선택 또는 다음) 누르면 차례가 끝난다
     } else {
       if(g.room.phase==='vote') {
         const living=g.room.players.filter(p=>p.alive);
