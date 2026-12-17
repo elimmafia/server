@@ -550,7 +550,8 @@ export class Room {
                         this.newContacts.add(me.id);
                 }
                 else {
-                    this.addMorningLog(`🕵 [${target.name}]님의 직업은 [${ROLE_NAMES[target.role]}]입니다.`, 'result', ids);
+                    const investigationRole = target.role === 'jester' ? 'citizen' : target.role;
+                    this.addMorningLog(`🕵 [${target.name}]님의 직업은 [${ROLE_NAMES[investigationRole]}]입니다.`, 'result', ids);
                 }
                 break;
         }

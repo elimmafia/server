@@ -578,7 +578,8 @@ export class Room {
         if (target.role === 'mafia' && active.some(p => !this.spyContacted.has(p.id))) {
           for (const me of active) this.newContacts.add(me.id);
         } else {
-          this.addMorningLog(`🕵 [${target.name}]님의 직업은 [${ROLE_NAMES[target.role!]}]입니다.`, 'result', ids);
+          const investigationRole = target.role === 'jester' ? 'citizen' : target.role!;
+          this.addMorningLog(`🕵 [${target.name}]님의 직업은 [${ROLE_NAMES[investigationRole]}]입니다.`, 'result', ids);
         }
         break;
     }

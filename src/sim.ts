@@ -360,7 +360,28 @@ function setup(roles: Role[]) {
   assert.equal(h.r.checkWin(),false,'협박당해도 종료 판정에서는 2표');
 }
 {
-  // 스파이가 마피아가 아닌 사람을 조사하면 직업을 알려줌
+  // 스파이 조사에만 광대를 시민으로 표시한다. 기자 특종은 실제 직업을 공개한다.
+  for (const publish of [false, true]) {
+    const g = setup(['mafia','spy','jester','reporter','citizen','citizen']);
+    g.choose(1,2); g.dummies();
+    g.room.hostSkipNightStep(g.tokens[0]);
+    if (publish) g.choose(3,2);
+    else g.room.nightPass(g.tokens[3]);
+    g.dummies();
+    const result = '🕵 [P2]님의 직업은 [시민]입니다.';
+    assert.equal(g.v(1).popup?.text, result);
+    assert.deepEqual(g.v(1).log.filter(l => l.kind === 'result').map(l => l.text), [result]);
+    assert.equal(g.v(2).me.role, 'jester');
+    assert.equal(g.v(1).players[2].role, publish ? 'jester' : undefined);
+    for (const [i] of g.tokens.entries()) {
+      assert.equal(g.v(i).log.some(l => l.kind === 'reveal' && l.text.includes('[P2]님의 직업은 [광대]')), publish);
+      if (i !== 1) assert.ok(!g.v(i).log.some(l => l.text === result));
+    }
+    g.room.destroy();
+  }
+}
+{
+  // 일반 직업은 실제 직업을 알려줌
   const g=setup(['mafia','spy','police','citizen','citizen']);
   g.choose(1,2);g.dummies();while(g.room.phase==='night')g.room.hostSkipNightStep(g.tokens[0]);
   assert.equal(g.v(1).popup!.text,'🕵 [P2]님의 직업은 [경찰]입니다.');
