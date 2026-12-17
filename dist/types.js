@@ -26,4 +26,5 @@ export const DEFAULT_SETTINGS = {
     gangster: 0,
     soldier: 0,
     reporter: 0,
+    jester: 0,
 };

@@ -1,4 +1,4 @@
-export type Role = 'mafia' | 'spy' | 'citizen' | 'police' | 'doctor' | 'politician' | 'gangster' | 'soldier' | 'reporter';
+export type Role = 'mafia' | 'spy' | 'citizen' | 'police' | 'doctor' | 'politician' | 'gangster' | 'soldier' | 'reporter' | 'jester';
 
 /**
  * 밤에 차례대로 진행되는 직업 순서 (설정에 있는 직업만 진행, 죽었어도 차례는 그대로 진행).
@@ -27,6 +27,7 @@ export interface Settings {
   gangster: number;
   soldier: number;
   reporter: number;
+  jester: number;
 }
 
 export const MAX_PLAYERS = 10;
@@ -54,6 +55,7 @@ export const DEFAULT_SETTINGS: Settings = {
   gangster: 0,
   soldier: 0,
   reporter: 0,
+  jester: 0,
 };
 
 export interface LogEntry {
@@ -131,5 +133,5 @@ export interface GameView {
   accusedId: string | null;
   myFinal: boolean | null;
   log: LogEntry[];
-  winner: 'mafia' | 'citizen' | null;
+  winner: 'mafia' | 'citizen' | 'jester' | null;
 }

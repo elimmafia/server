@@ -13,7 +13,7 @@ function setup(roles: Role[]) {
   const room = new Room('TEST', () => {});
   const tokens = roles.map((_, i) => `token-${i}-xxxxxxxxxxxxxxxx`);
   tokens.forEach((t,i) => room.join(t, `P${i}`, `s${i}`));
-  const settings = Object.fromEntries(['mafia','spy','police','doctor','politician','gangster','soldier','reporter'].map(r => [r, roles.filter(x=>x===r).length]));
+  const settings = Object.fromEntries(['mafia','spy','police','doctor','politician','gangster','soldier','reporter','jester'].map(r => [r, roles.filter(x=>x===r).length]));
   room.updateSettings(tokens[0], settings);
   room.start(tokens[0]);
   room.players.forEach((p,i)=>p.role=roles[i]);
@@ -35,6 +35,79 @@ function setup(roles: Role[]) {
     }
   };
   return {room,r,tokens,id,v,host,step,choose,next,dummies};
+}
+{
+  const g = setup(['mafia','mafia','citizen','citizen','citizen']);
+  const host = g.tokens[0];
+  g.room.backToLobby(host);
+  g.room.updateSettings(host, { jester: 2, police: 2, doctor: 1 });
+  assert.equal(g.v(0).settings.jester, 1);
+  assert.throws(() => g.room.start(host), /직업 수/);
+  g.room.updateSettings(host, { police: 0, doctor: 0 });
+  const draws = ['jester', 'citizen'];
+  g.r.drawJesterSlot = () => draws.shift();
+  g.room.start(host);
+  const j = g.room.players.findIndex(p => p.role === 'jester');
+  assert.ok(j >= 0);
+  assert.equal(g.v(j).night!.status, 'wait');
+  for (const [i] of g.tokens.entries()) {
+    assert.equal(g.v(i).settings.jester, 1);
+    if (i !== j) assert.equal(g.v(i).players[j].role, undefined);
+  }
+  // 2대3에서 광대 처형으로 2대2가 되더라도 광대 단독 승리.
+  g.room.hostSkipNightStep(host);
+  g.host();
+  for (const token of g.tokens) g.room.vote(token, g.id(j));
+  g.host(); g.host(); g.host();
+  for (const [i, token] of g.tokens.entries()) if (i !== j) g.room.finalVote(token, true);
+  g.host(); g.host();
+  assert.equal(g.v(0).winner, 'jester');
+  g.room.start(host);
+  assert.equal(draws.length, 0);
+  assert.equal(g.v(0).winner, null);
+  assert.equal(g.v(0).settings.jester, 1);
+  assert.equal(g.room.players.filter(p => p.role === 'citizen').length, 3);
+  assert.ok(g.room.players.every(p => p.role !== 'jester'));
+  g.room.destroy();
+}
+{
+  // 협박 당일에는 일반 처형으로 판정하고 다음 날에는 광대 능력이 돌아온다.
+  for (const scenario of ['continue', 'mafia', 'recovered']) {
+    const g = setup(['mafia','jester','gangster','citizen',scenario === 'mafia' ? 'mafia' : 'citizen']);
+    g.choose(2,1); g.dummies();
+    g.room.hostSkipNightStep(g.tokens[0]);
+    assert.equal(g.v(1).threatened, true);
+    if (scenario === 'recovered') {
+      g.host(); g.host(); g.host(); // 지목 없이 다음 밤
+      g.choose(2,3); g.dummies();
+      g.room.hostSkipNightStep(g.tokens[0]);
+      assert.equal(g.v(1).threatened, false);
+    }
+    g.host();
+    for (const i of [0,2,4]) g.room.vote(g.tokens[i], g.id(1));
+    g.host(); g.host(); g.host();
+    for (const i of [0,2,4]) g.room.finalVote(g.tokens[i], true);
+    g.host(); g.host();
+    assert.equal(g.v(1).me.alive, false);
+    assert.equal(g.v(1).winner, scenario === 'recovered' ? 'jester' : scenario === 'mafia' ? 'mafia' : null);
+    assert.equal(g.v(1).phase, scenario === 'continue' ? 'night' : 'ended');
+    g.room.destroy();
+  }
+}
+{
+  const g = setup(['mafia','jester','citizen','citizen','citizen']);
+  g.room.hostSkipNightStep(g.tokens[0]);
+  g.host();
+  for (const token of g.tokens) g.room.vote(token, g.id(1));
+  g.host(); g.host(); g.host();
+  g.room.finalVote(g.tokens[0], false);
+  g.host(); g.host();
+  assert.equal(g.v(1).phase, 'night', '부결되면 광대 승리 없이 계속 진행');
+  g.choose(0,1); g.dummies();
+  assert.equal(g.v(1).me.alive, false);
+  assert.equal(g.v(1).phase, 'day');
+  assert.equal(g.v(1).winner, null);
+  g.room.destroy();
 }
 {
   const g=setup(['mafia','mafia','doctor','doctor','police','police','citizen','citizen','citizen','citizen']);

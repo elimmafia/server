@@ -42,6 +42,7 @@ export const ROLE_NAMES: Record<Role, string> = {
   gangster: '깡패',
   soldier: '군인',
   reporter: '기자',
+  jester: '광대',
 };
 
 const SETTING_LIMITS: Record<keyof Settings, [number, number]> = {
@@ -53,6 +54,7 @@ const SETTING_LIMITS: Record<keyof Settings, [number, number]> = {
   gangster: [0, 1],
   soldier: [0, 1],
   reporter: [0, 1],
+  jester: [0, 1],
 };
 
 function shuffle<T>(arr: T[]): T[] {
@@ -72,7 +74,7 @@ export class Room {
   phase: Phase = 'lobby';
   day = 0;
   endsAt: number | null = null;
-  winner: 'mafia' | 'citizen' | null = null;
+  winner: GameView['winner'] = null;
   lastActive = Date.now();
 
   private picks = new Map<string, string>();
@@ -306,10 +308,14 @@ export class Room {
 
   static validateRoles(s: Settings, playerCount: number): string | null {
     if (playerCount < MIN_PLAYERS) return `최소 ${MIN_PLAYERS}명이 필요합니다.`;
-    const special = s.mafia + s.spy + s.police + s.doctor + s.politician + s.gangster + s.soldier + s.reporter;
+    const special = s.mafia + s.spy + s.police + s.doctor + s.politician + s.gangster + s.soldier + s.reporter + s.jester;
     if (special > playerCount) return '직업 수가 인원보다 많습니다.';
     if ((s.mafia + s.spy) * 2 >= playerCount) return '마피아팀(마피아+스파이)은 전체 인원의 절반보다 적어야 합니다.';
     return null;
+  }
+
+  private drawJesterSlot(): 'jester' | 'citizen' {
+    return randomInt(2) === 1 ? 'jester' : 'citizen';
   }
 
   start(token: string) {
@@ -331,6 +337,8 @@ export class Room {
     add('gangster', s.gangster);
     add('soldier', s.soldier);
     add('reporter', s.reporter);
+    // 설정은 그대로 유지하고 재경기마다 한 자리만 다시 추첨한다.
+    if (s.jester) add(this.drawJesterSlot(), 1);
     add('citizen', this.players.length - roles.length);
     const shuffled = shuffle(roles);
 
@@ -774,6 +782,11 @@ export class Room {
   }
 
   private afterExecution() {
+    const accused = this.byId(this.accusedId);
+    if (accused?.role === 'jester' && !accused.alive && !this.threatened.has(accused.id)) {
+      this.endGame('jester');
+      return;
+    }
     if (this.checkWin()) return;
     this.goNextNight();
   }
@@ -806,9 +819,10 @@ export class Room {
     return false;
   }
 
-  private endGame(winner: 'mafia' | 'citizen') {
+  private endGame(winner: NonNullable<GameView['winner']>) {
     this.winner = winner;
-    this.addLog(winner === 'mafia' ? '🩸 마피아 팀이 승리했습니다!' : '🎉 시민 팀이 승리했습니다!');
+    this.addLog(winner === 'jester' ? '🃏 광대가 투표로 처형되어 단독 승리했습니다!' :
+      winner === 'mafia' ? '🩸 마피아 팀이 승리했습니다!' : '🎉 시민 팀이 승리했습니다!');
     this.setPhase('ended', null);
   }
 
