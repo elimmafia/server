@@ -91,13 +91,30 @@ function setup(roles: Role[]) {
   g.choose(0,5);g.dummies();
   g.choose(2,2);g.dummies();
   assert.ok(!g.v(2).log.some(l=>l.text.includes('치료했습니다')),'행동 기록도 아침에');
-  g.choose(4,0);g.dummies();
+  const realNow = Date.now;
+  let now = realNow();
+  Date.now = () => now;
+  try {
+    assert.equal(g.v(0).contactNoticeMs, 0);
+    g.choose(4,0);g.dummies();
+    assert.deepEqual(g.tokens.map((_,i) => g.v(i).contactNoticeMs), [5000,5000,0,0,0,0,0]);
+    now += 3000;
+    g.room.disconnect('s1');
+    g.room.join(g.tokens[1], 'P1', 'reconnected');
+    assert.equal(g.v(1).contactNoticeMs, 2000);
+    now += 2000;
+    assert.equal(g.v(0).contactNoticeMs, 0);
+    assert.equal(g.v(1).contactNoticeMs, 0);
+  } finally {
+    Date.now = realNow;
+  }
   // 아침: 결과 공개
   assert.equal(g.room.phase,'day');
   assert.equal(g.v(4).popup!.text,'🚓 [P0]님은 마피아입니다.');
-  assert.ok(g.v(1).popup!.text.includes('마피아는 [P0]님'),'스파이에게 마피아 명단');
-  assert.equal(g.v(1).players[0].role,'mafia','스파이는 마피아를 앎');
-  assert.equal(g.v(0).popup!.text,'🕵 스파이가 접선에 성공했습니다.');
+  assert.equal(g.v(1).popup,null);
+  assert.equal(g.v(1).players[0].role,'mafia');
+  assert.ok(!JSON.stringify(g.v(1).log).includes('P0'));
+  assert.equal(g.v(0).popup,null);
   assert.equal(g.v(0).players[1].role,undefined,'마피아에게 스파이 정체는 숨김');
   assert.ok(!JSON.stringify(g.v(0).log).includes('P1'),'마피아 기록에 스파이 이름 없음');
   assert.equal(g.v(2).popup,null,'의사는 팝업 없이 기록만');
@@ -115,19 +132,21 @@ function setup(roles: Role[]) {
   assert.equal(g.r.threatened.size,0,'어제 협박은 밤이 되면 풀림');
   assert.equal(g.v(6).night!.status,'wait');
   g.choose(3,4);g.dummies();
-  assert.equal(g.v(1).night!.status,'contacted');assert.equal(g.v(1).night!.canNext,true);g.dummies();
+  assert.equal(g.v(1).night!.status,'pick');
+  g.choose(1,2);g.dummies();
   assert.equal(g.v(0).popup,null,'다음 밤에는 지난 팝업이 다시 안 뜸');
-  // 마피아 차례: 스파이는 이름 없이 보이고, 결정은 마피아가 함
-  g.choose(1,6);
-  assert.deepEqual(g.v(0).night!.team.map(m=>[m.name,m.pick]),[['스파이',g.id(6)]]);
-  assert.ok(!g.v(0).night!.team.some(m=>m.id===g.id(1)));
+  assert.equal(g.v(1).night!.status,'wait');
+  assert.throws(()=>g.choose(1,6));
+  assert.deepEqual(g.v(0).night!.team,[]);
   g.choose(0,6);
-  assert.equal(g.v(1).night!.done,true,'마피아가 고르면 스파이 선택과 달라도 완료');
   g.dummies();
   g.choose(2,6);g.dummies(); // 의사가 살림
   assert.equal(g.v(4).night!.step,'police');
   assert.equal(g.v(4).night!.status,'blocked','지목당한 그날 밤 바로 능력 불가');assert.throws(()=>g.choose(4,0));g.dummies();
   assert.equal(g.room.phase,'day');assert.equal(g.room.players[6].alive,true);
+  assert.equal(g.v(1).popup?.text,'🕵 [P2]님의 직업은 [의사]입니다.');
+  assert.equal(g.v(0).popup,null);
+  assert.ok(!g.v(1).log.some(l => l.text.includes('처치 대상으로')));
   assert.equal(g.v(4).threatened,true);assert.equal(g.v(4).popup,null,'협박당한 경찰은 조사 결과 없음');
   // 깡패 사망: 깡패 차례는 그대로 보이지만 능력은 실행되지 않고, 사망자는 누르지 않는다
   g.host();g.host();g.host();
@@ -148,10 +167,9 @@ function setup(roles: Role[]) {
   // 마피아는 스파이 정체를 모르므로 접선한 스파이를 골라도 거절하지 않음 (거절하면 정체가 드러남)
   const g=setup(['mafia','spy','police','citizen','citizen','citizen','citizen']);
   g.choose(1,0);g.dummies();while(g.room.phase==='night')g.room.hostSkipNightStep(g.tokens[0]);
-  g.host();g.host();g.host();g.dummies(); // 다음 밤, 접선한 스파이는 스파이 차례에 다음만
-  assert.equal(g.v(1).night!.step,'mafia');assert.equal(g.v(1).night!.status,'pick');
+  g.host();g.host();g.host();g.choose(1,2);g.dummies();
+  assert.equal(g.v(1).night!.step,'mafia');assert.equal(g.v(1).night!.status,'wait');
   assert.doesNotThrow(()=>g.choose(0,1));
-  assert.throws(()=>g.choose(1,0),'스파이는 마피아를 고를 수 없음');
   g.dummies();while(g.room.phase==='night')g.room.hostSkipNightStep(g.tokens[0]);
   assert.equal(g.room.players[1].alive,false);
 }
@@ -183,7 +201,7 @@ function setup(roles: Role[]) {
   assert.equal(g.r.spyContacted.size,1);
   g.host();g.host();g.host();
   g.choose(2,0);g.dummies(); // 다음 밤: 깡패가 마피아 지목
-  g.dummies(); // 스파이 차례(접선함)
+  g.choose(1,4);g.dummies();
   assert.equal(g.v(0).night!.step,'mafia');
   assert.equal(g.v(0).night!.status,'blocked');
   assert.equal(g.v(1).night!.status,'wait','정할 마피아가 없으면 스파이는 다음만');
@@ -193,16 +211,60 @@ function setup(roles: Role[]) {
   assert.equal(g.room.phase,'day');
   assert.equal(g.room.players.filter(p=>!p.alive).length,dead,'아무도 안 죽음');
   // 마피아가 죽고 스파이만 남아도 스파이는 처치하지 못함
-  g.room.players[0].alive=false;g.host();g.host();g.host();g.choose(2,5);g.dummies();g.dummies();
+  g.room.players[0].alive=false;g.host();g.host();g.host();g.choose(2,5);g.dummies();g.choose(1,4);g.dummies();
   assert.equal(g.v(1).night!.step,'mafia');assert.equal(g.v(1).night!.status,'wait');
 }
 {
-  // 마피아 2 + 스파이: 스파이 선택은 추천일 뿐, 마피아가 고른 사람이 죽음
-  const g=setup(['mafia','mafia','spy','citizen','citizen','citizen','citizen','citizen']);
-  g.choose(2,0);g.dummies();g.choose(0,3);g.choose(1,3);g.dummies();g.host();g.host();g.host();g.dummies();
-  g.choose(2,4);assert.equal(g.v(2).night!.done,false,'스파이 선택만으로는 안 끝남');
-  g.choose(0,5);g.choose(1,5);assert.equal(g.v(2).night!.done,true);g.dummies();
+  // 접선 후 다른 마피아를 조사해도 접선 알림은 반복되지 않는다.
+  const g=setup(['mafia','mafia','spy','citizen','citizen','citizen','citizen','citizen','citizen']);
+  g.choose(2,0);g.dummies();g.choose(0,3);g.choose(1,3);g.dummies();g.host();g.host();g.host();
+  g.choose(2,1);g.dummies();
+  assert.throws(()=>g.choose(2,4));
+  g.choose(0,5);
+  assert.deepEqual(g.v(2).night!.team, []);
+  assert.deepEqual(g.v(2).players.filter(p => p.role === 'mafia').map(p => p.name), ['P0','P1']);
+  for (const i of [0,1]) {
+    assert.equal(g.v(i).players[2].role, undefined);
+    assert.deepEqual(g.v(i).night!.team.map(p => p.id), [g.id(1-i)]);
+  }
+  assert.equal(g.v(0).players[1].role, 'mafia');
+  g.choose(1,5);g.dummies();
+  assert.equal(g.v(2).popup?.text,'🕵 [P1]님의 직업은 [마피아]입니다.');
+  assert.equal(g.v(0).contactNoticeMs, 0);
+  assert.equal(g.v(2).contactNoticeMs, 0);
   assert.equal(g.room.players[5].alive,false);assert.equal(g.room.players[4].alive,true);
+}
+{
+  // 밤에 시민 또는 정치인이 사망해 3대3이 된 경우를 비교한다.
+  for (const victim of [6, 3]) {
+    const g = setup(['mafia','mafia','mafia','politician','citizen','citizen','citizen']);
+    for (const i of [0, 1, 2]) g.choose(i, victim);
+    g.dummies();
+    assert.equal(g.v(0).players.filter(p => p.alive).length, 6);
+    assert.equal(g.room.players[victim].alive, false);
+    assert.equal(g.v(0).winner, victim === 3 ? 'mafia' : null);
+    assert.equal(g.v(0).phase, victim === 3 ? 'ended' : 'day');
+    g.room.destroy();
+  }
+}
+{
+  // 낮에 시민이 처형되어 3대3이 되어도 정치인이 살아 있으면 다음 밤으로 진행한다.
+  const g = setup(['mafia','mafia','mafia','politician','citizen','citizen','citizen','citizen']);
+  for (const i of [0, 1, 2]) g.choose(i, 7);
+  g.dummies();
+  g.host(); // 토론 종료
+  for (const i of [0, 1, 2, 3]) g.room.vote(g.tokens[i], g.id(6));
+  g.host(); // 개표
+  g.host(); // 최후의 반론
+  g.host(); // 찬반 투표
+  for (const i of [0, 1, 2, 3]) g.room.finalVote(g.tokens[i], true);
+  g.host(); // 처형
+  assert.equal(g.room.players[6].alive, false);
+  g.host(); // 처형 결과 표시 종료
+  assert.equal(g.v(3).players.filter(p => p.alive).length, 6);
+  assert.equal(g.v(3).winner, null);
+  assert.equal(g.v(3).phase, 'night');
+  g.room.destroy();
 }
 {
   // 게임 종료는 사람 수가 아니라 표 수로: 정치인은 2표
@@ -390,7 +452,7 @@ for(let run=0;run<300;run++) {
       const at=`${g.room.day}-${g.r.stepIndex}-${g.room.phase}`;
       if(g.r.nightStep==='reporter' && Math.random()<0.5){for(const x of active)g.room.nightPass(x.t);continue;}
       for(const x of active){
-        if(`${g.room.day}-${g.r.stepIndex}-${g.room.phase}`!==at)break; // 마피아가 정하면 스파이 선택 전에 끝날 수 있음
+        if(`${g.room.day}-${g.r.stepIndex}-${g.room.phase}`!==at)break;
         g.room.nightPick(x.t,target!.id);
       }
       // 모든 생존자가 한 번(대상 선택 또는 다음) 누르면 차례가 끝난다

@@ -60,7 +60,7 @@ export interface LogEntry {
   id: number;
   day: number;
   text: string;
-  kind: 'system' | 'death' | 'save' | 'private' | 'result' | 'vote' | 'reveal'; // reveal = 모두에게 직업 공개(기자/군인), result = 나만 보는 조사/접선 결과(팝업)
+  kind: 'system' | 'death' | 'save' | 'private' | 'result' | 'vote' | 'reveal'; // reveal = 모두에게 직업 공개(기자/군인), result = 나만 보는 조사 결과(팝업)
   to?: string[]; // 지정되면 해당 플레이어에게만 보임
 }
 
@@ -86,7 +86,6 @@ export type NightStatus =
   | 'pick' // 대상을 누르면 바로 완료
   | 'dead' // 사망: 밤에는 아무것도 누르지 않음
   | 'blocked' // 깡패에게 협박당해 능력 사용 불가 → '다음' 한 번
-  | 'contacted' // (스파이) 이미 접선함 → '다음' 한 번
   | 'used'; // (기자) 이미 특종을 냄 → '다음' 한 번
 
 export interface NightView {
@@ -119,6 +118,7 @@ export interface GameView {
   me: { id: string; name: string; role: Role | null; alive: boolean; isHost: boolean };
   players: PublicPlayer[];
   night: NightView | null;
+  contactNoticeMs: number; // 접선 직후 낮에만 표시하는 익명 알림의 남은 시간
   popup: { id: number; text: string } | null; // 지난 밤 능력 결과 팝업 (아침에만, 여러 줄이면 \n 으로 구분)
   // 깡패
   threatened: boolean; // 오늘 깡패에게 지목당함 (투표 무효 + 능력 불가)
